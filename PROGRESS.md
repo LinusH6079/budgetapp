@@ -6,7 +6,36 @@ The five signed-in pages measured on a throttled mobile profile displayed their 
 
 The most important privacy fix removes user password hashes from monthly page payloads. The most important integrity fixes protect payments, savings and scenarios when two people edit at the same time. Review [verification and follow-up](#verification-and-follow-up) before any release.
 
-[Timing tables](#final-measurements) · [Screenshots](docs/verification/README.md) · [Measurements](docs/verification/measurements.json) · [Plan](PLANS.md)
+[Payment follow-up](#payment-latency-follow-up) · [Timing tables](#final-measurements) · [Screenshots](docs/verification/README.md) · [Measurements](docs/verification/measurements.json) · [Plan](PLANS.md)
+
+## Payment latency follow-up
+
+On 2026-12-28 the user reported a loading indicator when marking an expense paid. This section compares the version pushed to GitHub at `7263545` with the subsequent local changes. The original review below has its own baseline at `335d2f2`.
+
+The check was already optimistic. While it was visible, the old row inserted a spinner, hid its pencil, and waited for the server to rebuild the month. For a standard expense that cost 20 SQL statements and a decoded response of about 41 kB. Database execution itself took about a millisecond in the delayed lab. The elapsed time included repeated trips to the database, page rendering and client processing.
+
+### Results on the same local household
+
+| Chrome profile | Database connection | Median until save confirmed, before → after | Median to two animation frames, before → after |
+| --- | --- | ---: | ---: |
+| Desktop | Direct | 27.2 → 15.3 ms | 8.0 → 9.5 ms |
+| Mobile | Direct | 118.5 → 117.2 ms | 26.4 → 26.1 ms |
+| Desktop | 35 ms added on database responses | 478.7 → 62.9 ms | 9.1 → 8.6 ms |
+| Mobile | 35 ms added on database responses | 523.3 → 107.7 ms | 26.2 → 27.6 ms |
+
+- In the delayed runs one ordinary save fell from 20 SQL statements to one, with exactly one write in both versions. The decoded server action body fell from 40,649 to 257 bytes. The spinner and missing pencil occurred in all 12 samples per device before the change and in none afterward.
+- Six clicks on different rows, paced at 165 ms each, took a median 3.06 → 1.01 seconds on mobile and 3.07 → 1.01 seconds on desktop with the delayed database. The test includes all six input intervals, so the floor is about 0.99 seconds. Four rounds per device. The client can keep accepting taps while saves complete.
+- The new shared payment state and summary cost about 2.7 kB of compressed JS on the month route (172,122 → 174,867 bytes). With the direct database, five fresh loads per screen gave the same median mobile LCP for expenses (412 ms) and summary (396 ms) on both versions. Median CLS stayed zero.
+- [Screenshots of a pending payment](docs/verification/README.md#marking-one-persons-share-as-paid) and [individual samples](docs/verification/payments.json) accompany this comparison.
+
+**Method.** Both local production builds used the January 2027 fixture and browser profiles described below. Each single-save run alternated paying and undoing the two shares of Matkonto. Discard four warm-ups and measure 12 successive actions per profile from the click timestamp until the row clears `aria-busy`. Two frames after `aria-pressed` changes approximate visual feedback. SQL excludes monitoring and transaction control. A loopback proxy added a 35 ms delay to incoming PostgreSQL data only for the delayed series. Chrome's mobile network throttling was active in both mobile series. Timing noise is visible in the direct and delayed samples. These measurements do not establish production latency or Vercel region placement.
+
+### Implementation and regression checks
+
+- One conditional Prisma update verifies the signed-in member, editable month, row version, name, amount, payer, split, payment dates and absence of linked records or Swish references. It returns the saved row in the same statement. A mismatch falls back to the full serializable workflow. Both paths use the same share, replay and undo rules. Linked savings, loan schedules and Swish retain their full synchronization and refresh.
+- Both tabs read the same projected payments and run the existing calculations. The server receipt supplies the next edit version only when the reviewed snapshot matches. Navigation invalidates cached month data once on departure after a lightweight save. This can add a request to the destination. An independent review and browser testing caught stale data on re-entry, including a return to the same month before the original response arrived.
+- A slow save shows “Sparar…” in the mobile header or desktop sidebar after 600 ms. Failed writes roll back and show an accessible error even after changing tabs. The in-memory queue is scoped to the signed-in session. There is no offline queue that survives a closed browser.
+- Production build, type check, lint, 266 tests in 24 files, PostgreSQL integration and backup tests, and both full Chrome journeys passed. Coverage includes delayed responses, latest edit versions, back navigation, dropped connections, overlapping writes, forged or stale selections, another household and a locked month. The held-request view had no axe violations in the tested tags. Checked 320, 375 and 430 px mobile widths at 100%, 125% and 155% root text sizes.
 
 ## Baseline and scope
 
@@ -149,7 +178,7 @@ See the [six before-and-after screenshot pairs](docs/verification/README.md) for
 | Layout | 380 checks across 16 pages and 22 dialogs, each at ten viewport and font combinations. No failures in the tested controls, headings, page widths and dialog bounds. |
 | Installation and dependencies | Clean lockfile install, Prisma generation and validation, and two local seed runs passed. The full npm audit returned zero known vulnerabilities at the time of the check. |
 
-The [setup and test commands](README.md#test) use an explicit local test database. The test scripts create their own households. The test suite requires an installed Chromium-based browser. No production service was queried or changed. There was no deployment, external transaction, real payment or order.
+The [setup and test commands](README.md#test) use an explicit local test database. The test scripts create their own households. The test suite requires an installed Chromium-based browser. The tests used no production data, real payments or orders. The user subsequently requested a push of the initial work to GitHub. Commit `7263545` was verified on `origin/main`. The external deployment was not checked.
 
 1. **Review past exposure before release.** If the old version was ever deployed, establish which users could access affected responses and follow the applicable incident process. Local synthetic tests cannot establish whether any production hash was viewed. The fix is in the workspace.
 2. **Verify real devices and field performance.** Check Safari on a physical phone, screen reader navigation, a cold application start and a remote database in a non-production environment. The lab results do not establish real-user Core Web Vitals. Use existing consent and measurement controls if gathering field data.

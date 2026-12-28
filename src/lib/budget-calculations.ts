@@ -40,7 +40,7 @@ export function expensePartAmount(
 export type OrderedMember = {
   userId: string;
   name: string;
-  email: string;
+  email?: string;
   slot: PersonSlot;
 };
 

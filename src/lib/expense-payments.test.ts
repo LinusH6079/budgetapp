@@ -179,6 +179,34 @@ describe("expense payment intents", () => {
 });
 
 describe("expense refresh", () => {
+  it("does not grant a new edit version to stale fields when an authoritative refresh is due", () => {
+    const base = { ...queue().confirmed, updatedAt: initial, category: "Old" };
+    const partnerEdit = { ...base, updatedAt: next, category: "New" };
+    const override = {
+      status: queue({ firstPersonPaidAt: next }).confirmed, pending: false, sourceUpdatedAt: initial.getTime(),
+    };
+    expect(applyPaymentOverride(base, override)).toMatchObject({ firstPersonPaidAt: next, updatedAt: initial });
+    expect(applyPaymentOverride(partnerEdit, override)).toBe(partnerEdit);
+  });
+
+  it("uses the last confirmed row version for edits across several saves without a page refresh", () => {
+    const base = { ...queue().confirmed, updatedAt: initial };
+    const first = { ...base, firstPersonPaidAt: next, updatedAt: next };
+    const saved = applyPaymentOverride(base, {
+      status: first, pending: false, sourceUpdatedAt: initial.getTime(),
+    });
+    expect(saved).toEqual(first);
+    const pending = queuePaymentToggle({ confirmed: saved, changes: [] }, "SECOND_PERSON", next);
+    expect(projectedPayment(pending).updatedAt).toEqual(next);
+    const last = new Date(next.getTime() + 100);
+    const second = { ...projectedPayment(pending), updatedAt: last };
+    const receipt = { status: second, pending: false, sourceUpdatedAt: next.getTime() };
+    expect(applyPaymentOverride(base, receipt)).toEqual(second);
+    expect(applyPaymentOverride(first, receipt)).toEqual(second);
+    const current = { ...second, swishId: "SERVER" };
+    expect(applyPaymentOverride(current, receipt)).toBe(current);
+  });
+
   it("uses fresh Swish results instead of retaining a previous optimistic override", () => {
     const previous = { ...queue().confirmed, updatedAt: initial };
     const refreshed = { ...previous, isPaid: true, paidAt: next, swishId: "ABC", updatedAt: next };

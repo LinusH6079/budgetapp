@@ -5,6 +5,7 @@ import { Beaker, House, Landmark, LogOut, MoreHorizontal, Settings2, WalletCards
 
 import { Brand } from "@/components/brand";
 import { FormStatusButton } from "@/components/form-status-button";
+import { PaymentErrors, PaymentSaveStatus } from "@/components/payment-feedback";
 import { PendingLink } from "@/components/pending-link";
 import { formatMonthLabel, isMonthKey } from "@/lib/date";
 import { cn } from "@/lib/utils";
@@ -82,6 +83,7 @@ export function AppShell({ children, userName, householdName }: AppShellProps) {
             <p className="truncate text-xs text-[var(--color-muted)]">{householdName || "Budgetkompis"}</p>
             <h1 className="text-lg font-semibold leading-tight tracking-tight">{pageTitle}</h1>
           </div>
+          <PaymentSaveStatus />
           <form action={logoutAction}>
             <FormStatusButton className="icon-action-button" pendingLabel="" aria-label="Logga ut" title="Logga ut">
               <LogOut className="h-[18px] w-[18px]" />
@@ -123,6 +125,7 @@ export function AppShell({ children, userName, householdName }: AppShellProps) {
           {tools.map(desktopLink)}
         </nav>
         <div className="mt-auto pt-8">
+          <PaymentSaveStatus />
           <div className="flex items-center gap-3 border-t border-[var(--color-line)] px-2 pt-5">
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold">{householdName || "Mitt hushåll"}</p>
@@ -140,6 +143,7 @@ export function AppShell({ children, userName, householdName }: AppShellProps) {
       <div className="min-w-0 lg:pl-[268px]">
         <main id="innehall" tabIndex={-1} className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-4 px-3 pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-4 sm:px-5 lg:px-8 lg:py-8">
           <h1 className="mb-1 hidden text-[1.8rem] font-semibold tracking-[-0.04em] lg:block">{pageTitle}</h1>
+          <PaymentErrors />
           {children}
         </main>
       </div>

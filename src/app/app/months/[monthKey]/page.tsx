@@ -9,6 +9,7 @@ import { FlashMessage } from "@/components/flash-message";
 import { IncomeCarryOverForm } from "@/components/income-carry-over-form";
 import { ModalLauncher } from "@/components/modal-launcher";
 import { MonthDetailTabs, MonthNavigation } from "@/components/month-detail-tabs";
+import { MonthExpenses } from "@/components/month-expenses";
 import { MonthNotesCard } from "@/components/month-notes-card";
 import { MonthSummaryCards } from "@/components/month-summary-cards";
 import { formatMonthLabel, isMonthKey } from "@/lib/date";
@@ -101,59 +102,66 @@ export default async function MonthDetailPage({ params, searchParams }: MonthDet
         </p>
       ) : null}
 
-      <MonthDetailTabs
-        key={month.id}
-        initialActiveTabId={activeTab}
-        tabs={tabOptions.map((tab) => ({ ...tab, href: tabHref(tab.id) }))}
-        panels={[
-          {
-            id: "summary",
-            content: <MonthSummaryCards monthKey={monthKey} summary={summary} previousSummary={previousSummary} />,
-          },
-          {
-            id: "income",
-            content: (
-              <IncomeCarryOverForm
-                {...sharedProps}
-                returnTo={tabHref("income")}
-                personSnapshots={month.personSnapshots}
-              />
-            ),
-          },
-          {
-            id: "expenses",
-            content: (
-              <ExpenseList
-                {...expenseProps}
-                addExpense={!month.isLocked ? (
-                  <ModalLauncher
-                    title="Ny utgift"
-                    description={`Lägg till en utgift för ${formatMonthLabel(monthKey)}.`}
-                    dialogClassName="sm:max-w-xl"
-                    triggerClassName="action-button action-primary max-sm:!w-11 max-sm:!px-0"
-                    trigger={<><Plus className="h-5 w-5" aria-hidden /><span className="hidden sm:inline">Ny utgift</span></>}
-                  >
-                    <ExpenseForm {...expenseProps} />
-                  </ModalLauncher>
-                ) : null}
-                expenses={sortExpenseItems(month.expenses, "amount")}
-                payerLabels={payerLabels}
-                currentFilters={filters}
-                categories={summary.categories.map((row) => row.category).sort((a, b) => a.localeCompare(b, "sv"))}
-                quickFilters={[
-                  { label: "Alla", status: "all" },
-                  { label: "Obetalda", status: "unpaid" },
-                  { label: "Betalda", status: "paid" },
-                ]}
-              />
-            ),
-          },
-          {
-            id: "notes",
-            content: <MonthNotesCard {...sharedProps} note={month.note} updatedAt={month.updatedAt} returnTo={tabHref("notes")} />,
-          },
-        ]}
-      />
+      <MonthExpenses key={month.id} expenses={sortExpenseItems(month.expenses, "amount")}>
+        <MonthDetailTabs
+          initialActiveTabId={activeTab}
+          tabs={tabOptions.map((tab) => ({ ...tab, href: tabHref(tab.id) }))}
+          panels={[
+            {
+              id: "summary",
+              content: (
+                <MonthSummaryCards
+                  monthKey={monthKey}
+                  orderedMembers={orderedMembers.map(({ userId, name, slot }) => ({ userId, name, slot }))}
+                  snapshots={month.personSnapshots}
+                  previousSummary={previousSummary}
+                />
+              ),
+            },
+            {
+              id: "income",
+              content: (
+                <IncomeCarryOverForm
+                  {...sharedProps}
+                  returnTo={tabHref("income")}
+                  personSnapshots={month.personSnapshots}
+                />
+              ),
+            },
+            {
+              id: "expenses",
+              content: (
+                <ExpenseList
+                  {...expenseProps}
+                  addExpense={!month.isLocked ? (
+                    <ModalLauncher
+                      title="Ny utgift"
+                      description={`Lägg till en utgift för ${formatMonthLabel(monthKey)}.`}
+                      dialogClassName="sm:max-w-xl"
+                      triggerClassName="action-button action-primary max-sm:!w-11 max-sm:!px-0"
+                      trigger={<><Plus className="h-5 w-5" aria-hidden /><span className="hidden sm:inline">Ny utgift</span></>}
+                    >
+                      <ExpenseForm {...expenseProps} />
+                    </ModalLauncher>
+                  ) : null}
+                  payerLabels={payerLabels}
+                  currentFilters={filters}
+                  categories={summary.categories.map((row) => row.category).sort((a, b) => a.localeCompare(b, "sv"))}
+                  quickFilters={[
+                    { label: "Alla", status: "all" },
+                    { label: "Obetalda", status: "unpaid" },
+                    { label: "Betalda", status: "paid" },
+                  ]}
+                />
+              ),
+            },
+            {
+              id: "notes",
+              content: <MonthNotesCard {...sharedProps} note={month.note} updatedAt={month.updatedAt} returnTo={tabHref("notes")} />,
+            },
+          ]}
+        />
+      </MonthExpenses>
     </div>
   );
 }

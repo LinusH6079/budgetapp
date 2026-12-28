@@ -10,7 +10,7 @@ import { FormStatusButton } from "@/components/form-status-button";
 import { ModalLauncher } from "@/components/modal-launcher";
 import type { PersonSlot } from "@/lib/budget-calculations";
 import { getExpensePart, type ExpenseRow, type SelectedPart } from "@/lib/expense-list";
-import { isTargetPaid, type PaymentTarget } from "@/lib/expense-payments";
+import { applyPaymentOverride, isTargetPaid, type PaymentOverride, type PaymentTarget } from "@/lib/expense-payments";
 import { formatEditableAmount, formatCurrency } from "@/lib/money";
 import {
   deleteExpenseAction,
@@ -19,6 +19,7 @@ import {
 
 type ExpenseItemProps = {
   expense: ExpenseRow;
+  payment?: PaymentOverride;
   monthId: string;
   returnTo: string;
   isLocked: boolean;
@@ -53,7 +54,8 @@ function firstInitial(name: string) {
 }
 
 export const ExpenseItem = memo(function ExpenseItem({
-  expense,
+  expense: original,
+  payment,
   monthId,
   returnTo,
   isLocked,
@@ -67,6 +69,9 @@ export const ExpenseItem = memo(function ExpenseItem({
   onToggleSelect,
   onTogglePaid,
 }: ExpenseItemProps) {
+  // Keep the original and the receipt as separate memo inputs. A click on a
+  // different expense shouldn't redraw every row paid during this visit.
+  const expense = applyPaymentOverride(original, payment);
   const shared = expense.payerType === "SHARED";
   const partial = shared && !expense.isPaid && Boolean(expense.firstPersonPaidAt || expense.secondPersonPaidAt);
   const annualSaving = expense.origin === "ANNUAL_SAVING";
@@ -165,7 +170,6 @@ export const ExpenseItem = memo(function ExpenseItem({
         </div>
 
         <div className="mt-1 flex items-start gap-2">
-          {isSaving && !selectionMode ? <span className="spinner mt-0.5 shrink-0" aria-hidden="true" /> : null}
           <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
             expense.isPaid
               ? "bg-emerald-400/15 text-[#86efac]"
@@ -190,8 +194,9 @@ export const ExpenseItem = memo(function ExpenseItem({
 
       {!selectionMode && !isLocked ? (
         <div className="flex items-center justify-end gap-1.5 sm:col-start-3 sm:row-start-1">
-          {expense.origin === "STANDARD" && !isSaving ? (
+          {expense.origin === "STANDARD" ? (
             <ModalLauncher
+              disabled={isSaving}
               title="Redigera utgift"
               triggerLabel={`Redigera utgift · ${expense.name}`}
               description="Justera namn, belopp, kategori eller typ."
@@ -210,8 +215,9 @@ export const ExpenseItem = memo(function ExpenseItem({
             </ModalLauncher>
           ) : null}
 
-          {annualSaving && !expense.isPaid && !partial && !isSaving ? (
+          {annualSaving && !expense.isPaid && !partial ? (
             <ModalLauncher
+              disabled={isSaving}
               title="Justera månadens sparande"
               triggerLabel={`Justera månadens sparande · ${expense.name}`}
               description="Resterande månader räknas om automatiskt så att målbeloppet fortfarande nås."

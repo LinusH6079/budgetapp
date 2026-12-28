@@ -1,4 +1,5 @@
 import { AppShell } from "@/components/app-shell";
+import { PaymentFeedback } from "@/components/payment-feedback";
 import { requireUser } from "@/lib/session";
 import { getHouseholdForUser } from "@/server/services/households";
 
@@ -9,11 +10,13 @@ export default async function AuthenticatedLayout({
   const household = await getHouseholdForUser(user.id);
 
   return (
-    <AppShell
-      userName={user.name ?? user.email ?? "Användare"}
-      householdName={household?.name}
-    >
-      {children}
-    </AppShell>
+    <PaymentFeedback key={user.id}>
+      <AppShell
+        userName={user.name ?? user.email ?? "Användare"}
+        householdName={household?.name}
+      >
+        {children}
+      </AppShell>
+    </PaymentFeedback>
   );
 }

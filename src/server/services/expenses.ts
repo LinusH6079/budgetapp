@@ -9,6 +9,7 @@ import {
 import { db } from "@/lib/db";
 import { getNextMonthKey } from "@/lib/date";
 import { isTargetPaid, paymentTimestamp } from "@/lib/expense-payments";
+import type { ToggleExpensePaidInput } from "@/lib/validations";
 import type { ReviewedExpense } from "@/lib/expense-list";
 import { expensePartAmount } from "@/lib/budget-calculations";
 import { expenseAnnualContributionAmount } from "@/lib/annual-budget-calculations";
@@ -60,7 +61,7 @@ async function requireExpenseInMonth(tx: Prisma.TransactionClient, expenseId: st
 // A payment reviewed on one device must still match the name, payer and
 // exact share when another household member has edited the row.
 function assertPaymentMatches(
-  expense: Expense,
+  expense: Pick<Expense, "amount" | "name" | "payerType" | "firstPersonSharePercent">,
   target: "FIRST_PERSON" | "SECOND_PERSON" | undefined,
   expected: ReviewedExpense,
 ) {
@@ -581,60 +582,109 @@ export async function deleteExpenseForUser(input: {
   });
 }
 
-export async function setExpensePaidStateForUser(input: {
-  expectedPaidAt: string | null;
-  actorUserId: string;
-  monthId: string;
-  expenseId: string;
-  nextPaidState: "paid" | "unpaid";
-  targetPayerType?: "FIRST_PERSON" | "SECOND_PERSON";
-  expected: ReviewedExpense;
-}) {
+type PaymentInput = ToggleExpensePaidInput & { actorUserId: string };
+type PaymentFields = Pick<Expense,
+  "amount" | "payerType" | "firstPersonSharePercent" | "name" | "isPaid" | "paidAt" |
+  "firstPersonPaidAt" | "secondPersonPaidAt" | "firstPersonSwishId" | "secondPersonSwishId" | "swishId"
+>;
+
+function paymentChange(expense: PaymentFields, input: PaymentInput) {
+  const target = input.targetPayerType;
+  const shared = expense.payerType === PayerType.SHARED;
+  if (shared && !target) {
+    throw new BudgetError("Välj vilken persons del som ska ändras.");
+  }
+  if (!shared && target && target !== expense.payerType) {
+    throw new BudgetError("Personen är inte tilldelad den här utgiften.");
+  }
+  assertPaymentMatches(expense, target, input.expected);
+
+  const paid = input.nextPaidState === "paid";
+  // Replayed requests must not change paidAt, detach a Swish ID or rebuild a loan.
+  if (isTargetPaid(expense, target ?? "FULL") === paid) {
+    return null;
+  }
+  if (!paid && input.expectedPaidAt !== paymentTimestamp(expense, shared && target ? target : "FULL")) {
+    throw new BudgetError("Betalningen har ändrats. Kontrollera den innan du markerar som obetald.");
+  }
+
+  const now = new Date();
+  const nextPaidAt = paid ? now : null;
+  const legacy = expense.isPaid ? expense.paidAt ?? now : null;
+  const firstPersonPaidAt = shared
+    ? target === PayerType.FIRST_PERSON ? nextPaidAt : expense.firstPersonPaidAt ?? legacy
+    : expense.payerType === PayerType.FIRST_PERSON ? nextPaidAt : null;
+  const secondPersonPaidAt = shared
+    ? target === PayerType.SECOND_PERSON ? nextPaidAt : expense.secondPersonPaidAt ?? legacy
+    : expense.payerType === PayerType.SECOND_PERSON ? nextPaidAt : null;
+  const isPaid = shared ? Boolean(firstPersonPaidAt && secondPersonPaidAt) : paid;
+  return {
+    isPaid,
+    paidAt: isPaid ? now : null,
+    firstPersonPaidAt,
+    secondPersonPaidAt,
+    firstPersonSwishId: shared && firstPersonPaidAt ? expense.firstPersonSwishId ?? expense.swishId : null,
+    secondPersonSwishId: shared && secondPersonPaidAt ? expense.secondPersonSwishId ?? expense.swishId : null,
+    swishId: null,
+    updatedByUserId: input.actorUserId,
+  };
+}
+
+// A single UPDATE ... WHERE ... RETURNING is atomic. Every field used to
+// calculate this change is also a predicate, including both people's dates.
+// No client assertion grants access or decides whether a record is linked.
+async function updateUnlinkedPayment(input: PaymentInput) {
+  if (!input.snapshot) return null;
+  const reviewed = {
+    ...input.snapshot,
+    name: input.expected.name,
+    payerType: input.expected.payerType,
+    swishId: null,
+    firstPersonSwishId: null,
+    secondPersonSwishId: null,
+  };
+  const data = paymentChange(reviewed, input);
+  if (!data) return null;
+  try {
+    return await db.expense.update({
+      where: {
+        ...reviewed,
+        id: input.expenseId,
+        budgetMonthId: input.monthId,
+        budgetMonth: {
+          isLocked: false,
+          household: { members: { some: { userId: input.actorUserId } } },
+        },
+        origin: ExpenseOrigin.STANDARD,
+        annualBudgetItemId: null,
+        annualSavingEntries: { none: {} },
+        annualSavingSchedule: null,
+        financingCashCase: null,
+        loanInstallment: null,
+        loanExtraPayment: null,
+      },
+      data,
+    });
+  } catch (error) {
+    // No match can mean a lock, a partner edit or a linked record. Read
+    // authoritative data in the full transaction before deciding what to do.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") return null;
+    throw error;
+  }
+}
+
+export async function setExpensePaidStateForUser(input: PaymentInput) {
+  const saved = await updateUnlinkedPayment(input);
+  if (saved) return { expense: saved, changed: true, refresh: false };
+
   const result = await runSerializable(async (tx) => {
     const month = await requireExpenseAccess(tx, input.actorUserId, input.monthId);
     const expense = await requireExpenseInMonth(tx, input.expenseId, input.monthId);
-    const target = input.targetPayerType;
-    const shared = expense.payerType === PayerType.SHARED;
-    if (shared && !target) {
-      throw new BudgetError("Välj vilken persons del som ska ändras.");
-    }
-    if (!shared && target && target !== expense.payerType) {
-      throw new BudgetError("Personen är inte tilldelad den här utgiften.");
-    }
-    assertPaymentMatches(expense, target, input.expected);
-
-    const paid = input.nextPaidState === "paid";
-    // Replayed requests must not change paidAt, detach a Swish ID or rebuild a loan.
-    if (isTargetPaid(expense, target ?? "FULL") === paid) {
+    const data = paymentChange(expense, input);
+    if (!data) {
       return { expense, changed: false, householdId: month.householdId, annualBudgetItemIds: [] };
     }
-    if (!paid && input.expectedPaidAt !== paymentTimestamp(expense, shared && target ? target : "FULL")) {
-      throw new BudgetError("Betalningen har ändrats. Kontrollera den innan du markerar som obetald.");
-    }
-
-    const now = new Date();
-    const nextPaidAt = paid ? now : null;
-    const legacy = expense.isPaid ? expense.paidAt ?? now : null;
-    const firstPersonPaidAt = shared
-      ? target === PayerType.FIRST_PERSON ? nextPaidAt : expense.firstPersonPaidAt ?? legacy
-      : expense.payerType === PayerType.FIRST_PERSON ? nextPaidAt : null;
-    const secondPersonPaidAt = shared
-      ? target === PayerType.SECOND_PERSON ? nextPaidAt : expense.secondPersonPaidAt ?? legacy
-      : expense.payerType === PayerType.SECOND_PERSON ? nextPaidAt : null;
-    const isPaid = shared ? Boolean(firstPersonPaidAt && secondPersonPaidAt) : paid;
-    const updatedExpense = await tx.expense.update({
-      where: { id: expense.id },
-      data: {
-        isPaid,
-        paidAt: isPaid ? now : null,
-        firstPersonPaidAt,
-        secondPersonPaidAt,
-        firstPersonSwishId: shared && firstPersonPaidAt ? expense.firstPersonSwishId ?? expense.swishId : null,
-        secondPersonSwishId: shared && secondPersonPaidAt ? expense.secondPersonSwishId ?? expense.swishId : null,
-        swishId: null,
-        updatedByUserId: input.actorUserId,
-      },
-    });
+    const updatedExpense = await tx.expense.update({ where: { id: expense.id }, data });
 
     const annualBudgetItemIds = [
       expense.annualBudgetItemId,
@@ -649,7 +699,7 @@ export async function setExpensePaidStateForUser(input: {
       });
     }
 
-    if (expense.isPaid !== isPaid && (expense.loanExtraPayment || expense.loanInstallment)) {
+    if (expense.isPaid !== data.isPaid && (expense.loanExtraPayment || expense.loanInstallment)) {
       if (expense.loanExtraPayment) {
         await rebuildLoanAfterExtraPayment({
           tx,
@@ -677,7 +727,7 @@ export async function setExpensePaidStateForUser(input: {
       annualBudgetItemIds: [...new Set(result.annualBudgetItemIds)],
     });
   }
-  return { expense: result.expense, changed: result.changed };
+  return { expense: result.expense, changed: result.changed, refresh: true };
 }
 
 export async function settleExpensesWithSwishForUser(input: {

@@ -10,6 +10,7 @@ import {
   expenseSchema,
   settleExpensesWithSwishSchema,
   toggleExpensePaidSchema,
+  type ToggleExpensePaidInput,
 } from "@/lib/validations";
 import { requireUser } from "@/lib/session";
 import { actionError } from "@/server/services/access";
@@ -141,15 +142,7 @@ export async function deleteExpenseAction(formData: FormData) {
   redirectWithMessage(returnTo, "notice", "Utgiften togs bort.");
 }
 
-export async function toggleExpensePaidOptimisticAction(input: {
-  expectedPaidAt: string | null;
-  expenseId: string;
-  monthId: string;
-  nextPaidState: "paid" | "unpaid";
-  expected: ReviewedExpense;
-  targetPayerType?: "FIRST_PERSON" | "SECOND_PERSON";
-  returnTo?: string;
-}) {
+export async function toggleExpensePaidOptimisticAction(input: ToggleExpensePaidInput & { returnTo?: string }) {
   const user = await requireUser();
   const parsed = toggleExpensePaidSchema.safeParse(input);
 
@@ -161,27 +154,25 @@ export async function toggleExpensePaidOptimisticAction(input: {
   }
 
   try {
-    const { expense, changed } = await setExpensePaidStateForUser({
-      expectedPaidAt: parsed.data.expectedPaidAt,
+    const { expense, changed, refresh } = await setExpensePaidStateForUser({
+      ...parsed.data,
       actorUserId: user.id,
-      monthId: parsed.data.monthId,
-      expenseId: parsed.data.expenseId,
-      nextPaidState: parsed.data.nextPaidState,
-      expected: parsed.data.expected,
-      targetPayerType: parsed.data.targetPayerType,
     });
 
-    revalidatePath("/app");
-    if (input.returnTo) {
-      revalidatePath(new URL(safeAppPath(input.returnTo), "http://localhost").pathname);
-    }
-    if (expense.annualBudgetItemId) {
-      revalidatePath("/app/annual");
+    if (refresh) {
+      revalidatePath("/app");
+      if (input.returnTo) {
+        revalidatePath(new URL(safeAppPath(input.returnTo), "http://localhost").pathname);
+      }
+      if (expense.annualBudgetItemId) revalidatePath("/app/annual");
     }
 
     return {
       ok: true as const,
       changed,
+      // Only a matching snapshot can safely use a new version for edits.
+      // Otherwise the rendered month supplies all fields and their version.
+      updatedAt: refresh ? null : expense.updatedAt.toISOString(),
       isPaid: expense.isPaid,
       swishId: expense.swishId,
       paidAt: expense.paidAt ? expense.paidAt.toISOString() : null,

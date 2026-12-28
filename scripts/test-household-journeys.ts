@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Expense } from "@prisma/client";
+import { paymentSnapshot } from "../src/lib/expense-payments";
 import { getCurrentMonthKey, getNextMonthKey, getPreviousMonthKey } from "../src/lib/date";
 import { requireLocalTestDatabase } from "./test-database";
 
@@ -114,11 +115,25 @@ async function main() {
     const toggle = (
       row: Expense, amount: number, target?: Target, actorUserId = owner, nextPaidState: "paid" | "unpaid" = "paid",
     ) => expenses.setExpensePaidStateForUser({
+      snapshot: paymentSnapshot(row, row),
       expectedPaidAt: (target === "FIRST_PERSON" ? row.firstPersonPaidAt
         : target === "SECOND_PERSON" ? row.secondPersonPaidAt : row.paidAt)?.toISOString() ?? null,
       actorUserId, monthId: row.budgetMonthId, nextPaidState, ...selection(row, amount, target),
     });
-    await Promise.all([toggle(await record(recurring.id), 7_000, "FIRST_PERSON"), toggle(await record(recurring.id), 3_001, "SECOND_PERSON", partner)]);
+    const reviewed = await record(recurring.id);
+    await assert.rejects(toggle(reviewed, 7_000, "FIRST_PERSON", outsider), /hittades inte/);
+    await assert.rejects(toggle({ ...reviewed, budgetMonthId: second.id }, 7_000, "FIRST_PERSON"), /hittades inte/);
+    await assert.rejects(toggle(reviewed, 7_001, "FIRST_PERSON"), /ändrats/);
+    await assert.rejects(toggle({ ...reviewed, firstPersonSharePercent: 50 }, 5_000, "FIRST_PERSON"), /ändrats/);
+    await assert.rejects(toggle({ ...reviewed, amount: 2_000 }, 1_400, "FIRST_PERSON"), /ändrats/);
+    await assert.rejects(toggle({ ...reviewed, name: "Annat namn" }, 7_000, "FIRST_PERSON"), /ändrats/);
+    assert.deepEqual(await record(reviewed.id), reviewed, "Unverified snapshot fields must never authorize a payment");
+    const payments = await Promise.all([
+      toggle(reviewed, 7_000, "FIRST_PERSON"),
+      toggle(reviewed, 3_001, "SECOND_PERSON", partner),
+    ]);
+    assert.ok(payments.every((payment) => payment.changed));
+    assert.equal(payments.filter((payment) => payment.refresh).length, 1, "The second writer needs the first writer's changes");
     const paid = await record(recurring.id);
     assert.ok(paid.isPaid && paid.firstPersonPaidAt && paid.secondPersonPaidAt);
     assert.equal((await toggle(paid, 7_000, "FIRST_PERSON")).changed, false);
@@ -201,7 +216,12 @@ async function main() {
       months.updateMonthNoteForUser(noteArgs),
       months.updateMonthNoteForUser({ ...noteArgs, actorUserId: partner, note: "Annan ändring" }),
     ]));
+    const regular = await expenses.upsertExpenseForUser({
+      ...base, monthId: second.id, name: "Obetald", expenseType: "ONE_TIME", payerType: "FIRST_PERSON",
+    });
     const lockedMonth = await lock(second.id, true);
+    await assert.rejects(toggle(regular, regular.amount), /låst/);
+    assert.deepEqual(await record(regular.id), regular);
     await assert.rejects(months.updateMonthNoteForUser({ ...noteArgs, expectedUpdatedAt: lockedMonth.updatedAt.toISOString() }), /låst/);
     await assert.rejects(months.updateSnapshotValuesForUser({
       actorUserId: partner, monthId: second.id, targetUserId: partner,
@@ -212,6 +232,13 @@ async function main() {
     await assert.rejects(expenses.settleExpensesWithSwishForUser(batch), /låst/);
     await assert.rejects(expenses.deleteExpenseForUser({ actorUserId: owner, monthId: second.id, expenseId: copy.id }), /låst/);
     await lock(second.id, false);
+    const marked = await toggle(regular, regular.amount);
+    assert.ok(marked.changed && !marked.refresh && marked.expense.isPaid);
+    const undone = await toggle(marked.expense, regular.amount, undefined, owner, "unpaid");
+    assert.ok(undone.changed && !undone.refresh && !undone.expense.isPaid);
+    assert.equal(undone.expense.paidAt, null);
+    assert.equal(undone.expense.firstPersonPaidAt, null);
+    await expenses.deleteExpenseForUser({ actorUserId: owner, monthId: second.id, expenseId: regular.id });
     console.log("OK  Stale selection rollback, Swish retries and history, recurring copies and locks");
 
     const rent = await expenses.upsertExpenseForUser({ ...base, name: "Hyra" });
@@ -256,7 +283,7 @@ async function main() {
     await db.annualSavingSchedule.delete({ where: { expenseId: automatic.id } });
     await annual.getAnnualBudgetForUser(owner);
     assert.equal(await db.annualSavingSchedule.count({ where: { expenseId: automatic.id } }), 1);
-    await toggle(automatic, 7_000, "FIRST_PERSON");
+    assert.equal((await toggle(automatic, 7_000, "FIRST_PERSON")).refresh, true);
     const contribution = await db.annualSavingEntry.findFirstOrThrow({ where: { sourceExpenseId: automatic.id } });
     assert.equal(contribution.amount, 7_000);
     const another = await annual.upsertAnnualBudgetItemForUser({ ...goal, name: "Veterinär" });
@@ -288,7 +315,7 @@ async function main() {
       payerType: "FIRST_PERSON" as const, expenseType: "ONE_TIME" as const,
     };
     const linkedExpense = await expenses.upsertExpenseForUser(linkedInput);
-    await toggle(linkedExpense, 300);
+    assert.equal((await toggle(linkedExpense, 300)).refresh, true);
     const linkedPaid = await record(linkedExpense.id);
     const linkedContribution = await db.annualSavingEntry.findFirstOrThrow({ where: { sourceExpenseId: linkedExpense.id } });
     await toggle(automatic, 7_000, "FIRST_PERSON");
@@ -400,7 +427,7 @@ async function main() {
     const later = afterExtra.find((row) => row.monthKey === thirdKey);
     assert.ok(later?.expenseId);
     const payment = await record(later.expenseId);
-    await toggle(payment, Math.floor(payment.amount / 2), "FIRST_PERSON");
+    assert.equal((await toggle(payment, Math.floor(payment.amount / 2), "FIRST_PERSON")).refresh, true);
     const beforeRateEdit = await record(later.expenseId);
     await assert.rejects(loans.changeLoanRateForUser({
       actorUserId: owner, loanId: loan.id, startMonth: secondKey, annualInterestBps: 510,

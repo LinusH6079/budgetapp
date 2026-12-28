@@ -1,6 +1,14 @@
 # Budgetkompis visual review
 
-These are unedited Chrome captures from the same synthetic household in two local production builds. The first column is the original code at `335d2f2`. Open either image to see the full viewport. [Measurements](measurements.json) and the [engineering log](../../PROGRESS.md) cover the full set of checks.
+These are unedited Chrome captures from the same synthetic household in local production builds. The original review starts at `335d2f2`. The follow-up on payment feedback starts at `7263545`. Open any image to see the full viewport. [Measurements](measurements.json) and the [engineering log](../../PROGRESS.md) cover the full set of checks.
+
+## Marking one person's share as paid
+
+The browser held the save request for these screenshots. Look at **Matkonto** in the middle of the screen. The first two captures show the row shortly after the tap. Both have a check on the first person's share. The revised row keeps the edit control in place and leaves the status label aligned. Editing stays disabled until the server responds. For a delay beyond 600 ms, the header shows a quiet saving message.
+
+| Before (`7263545`) | After | After, slow connection |
+| --- | --- | --- |
+| [![Spinner beside Delvis and hidden pencil](mobile-payment-before.png)](mobile-payment-before.png) | [![Check on the first share and no spinner](mobile-payment-after.png)](mobile-payment-after.png) | [![Sparar in the header without obscuring expense controls](mobile-payment-slow.png)](mobile-payment-slow.png) |
 
 ## Mobile at 375 × 812
 

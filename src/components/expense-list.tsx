@@ -7,6 +7,8 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useT
 
 import { ExpenseItem } from "@/components/expense-item";
 import { ModalLauncher } from "@/components/modal-launcher";
+import { useMonthExpenses } from "@/components/month-expenses";
+import { usePaymentFeedback } from "@/components/payment-feedback";
 import type { PersonSlot } from "@/lib/budget-calculations";
 import {
   filterExpenses,
@@ -18,12 +20,11 @@ import {
   type SelectedPart,
 } from "@/lib/expense-list";
 import {
-  applyPaymentOverride,
   confirmPayment,
+  paymentSnapshot,
   paymentTimestamp,
   projectedPayment,
   queuePaymentToggle,
-  type PaymentOverride,
   type PaymentQueue,
   type PaymentTarget,
 } from "@/lib/expense-payments";
@@ -38,7 +39,6 @@ type ExpenseListProps = {
   monthId: string;
   returnTo: string;
   isLocked: boolean;
-  expenses: ExpenseRow[];
   memberOptions: Array<{ label: string; value: PersonSlot }>;
   currentUserPayerType: PersonSlot;
   annualBudgetOptions: Array<{ id: string; name: string }>;
@@ -84,36 +84,28 @@ async function saveWithRetry<T extends { ok: boolean }>(save: () => Promise<T>) 
 // the unpaid view immediately, but its queue and any error must survive.
 function useExpensePayments(monthId: string, returnTo: string) {
   const router = useRouter();
-  const queues = useRef(new Map<string, PaymentQueue>());
-  const [updates, setUpdates] = useState(() => new Map<string, PaymentOverride>());
-  const [errors, setErrors] = useState(() => new Map<string, string>());
-  const dismissError = useCallback((id: string) => {
-    setErrors((before) => {
-      if (!before.has(id)) return before;
-      const after = new Map(before);
-      after.delete(id);
-      return after;
-    });
-  }, []);
+  const { rows, originals } = useMonthExpenses();
+  const { queues, updates, publish } = usePaymentFeedback();
 
   const togglePaid = useCallback(async (expense: ExpenseRow, target: PaymentTarget) => {
     const { id } = expense;
-    const publish = (queue: PaymentQueue) => {
+    let error: string | undefined;
+    const show = (queue: PaymentQueue) => {
       const pending = queue.changes.length > 0;
       if (pending) queues.current.set(id, queue);
       else queues.current.delete(id);
-      const update = {
+      publish(id, {
+        path: returnTo.split("?")[0],
+        error,
         status: projectedPayment(queue),
-        sourceUpdatedAt: expense.updatedAt.getTime(),
+        sourceUpdatedAt: (originals.get(id) ?? expense).updatedAt.getTime(),
         pending,
-      };
-      setUpdates((before) => new Map(before).set(id, update));
+      });
     };
 
-    dismissError(id);
     const previous = queues.current.get(id);
     let queue = queuePaymentToggle(previous ?? { confirmed: expense, changes: [] }, target, new Date());
-    publish(queue);
+    show(queue);
     if (previous) return;
 
     while (queue.changes.length) {
@@ -127,18 +119,20 @@ function useExpensePayments(monthId: string, returnTo: string) {
           amount: getExpensePart(expense, change.target).amount,
         },
         nextPaidState: change.paid ? "paid" : "unpaid",
+        snapshot: expense.annualBudgetItem ? undefined : paymentSnapshot(expense, queue.confirmed),
         expectedPaidAt: paymentTimestamp(queue.confirmed, change.target),
         targetPayerType: change.target === "FULL" ? undefined : change.target,
         returnTo,
       }));
       const latest = queues.current.get(id) ?? queue;
       if (!result.ok) {
-        publish({ confirmed: latest.confirmed, changes: [] });
-        setErrors((before) => new Map(before).set(id, `${expense.name} – ${result.message}`));
+        error = `${expense.name} – ${result.message}`;
+        show({ confirmed: latest.confirmed, changes: [] });
         router.refresh();
         break;
       }
       const confirmed = confirmPayment(latest, {
+        updatedAt: result.updatedAt ? new Date(result.updatedAt) : undefined,
         isPaid: result.isPaid,
         paidAt: result.paidAt ? new Date(result.paidAt) : null,
         firstPersonPaidAt: result.firstPersonPaidAt ? new Date(result.firstPersonPaidAt) : null,
@@ -146,18 +140,15 @@ function useExpensePayments(monthId: string, returnTo: string) {
         swishId: result.swishId,
       }, result.changed);
       if (confirmed.needsReview) {
-        setErrors((before) => new Map(before).set(id,
-          `${expense.name} – Betalningen har ändrats. Kontrollera statusen innan du ändrar den igen.`,
-        ));
+        error = `${expense.name} – Betalningen har ändrats. Kontrollera statusen innan du ändrar den igen.`;
       }
       queue = confirmed;
-      publish(queue);
+      show(queue);
     }
+  }, [monthId, returnTo, router, queues, publish, originals]);
 
-  }, [monthId, returnTo, router, dismissError]);
-
-  const saving = useMemo(() => Array.from(updates.values()).some((update) => update.pending), [updates]);
-  return { updates, saving, togglePaid, errors, dismissError };
+  const saving = rows.some((row) => updates.get(row.id)?.pending);
+  return { rows, originals, updates, saving, togglePaid };
 }
 
 function SwishIdForm({
@@ -236,7 +227,6 @@ export function ExpenseList({
   monthId,
   returnTo,
   isLocked,
-  expenses,
   memberOptions,
   currentUserPayerType,
   annualBudgetOptions,
@@ -247,7 +237,7 @@ export function ExpenseList({
 }: ExpenseListProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const { updates, saving, togglePaid, errors, dismissError } = useExpensePayments(monthId, returnTo);
+  const { rows: expenses, originals, updates, saving, togglePaid } = useExpensePayments(monthId, returnTo);
   const [filters, setFilters] = useState<ExpenseFilters>(() => ({
     ...defaultFilters,
     status: quickFilters.some((option) => option.status === currentFilters.status) ? currentFilters.status : "all",
@@ -260,13 +250,11 @@ export function ExpenseList({
   const [settleNotice, setSettleNotice] = useState<string | null>(null);
   const selectionStart = useRef<HTMLDivElement>(null);
 
-  const sorted = useMemo(() => [...expenses].sort(
+  const rows = useMemo(() => [...expenses].sort(
     (a, b) => Number(b.origin === "ANNUAL_SAVING") - Number(a.origin === "ANNUAL_SAVING"),
   ), [expenses]);
-  const rows = useMemo(() => sorted.map(
-    (expense) => applyPaymentOverride(expense, updates.get(expense.id)),
-  ), [sorted, updates]);
   const visible = useMemo(() => filterExpenses(rows, filters), [rows, filters]);
+  const count = `${visible.length} av ${expenses.length} ${expenses.length === 1 ? "post" : "poster"}`;
   const { limit, more, showAll } = useVisibleRowLimit(visible.length);
   const review = useMemo(() => reviewSwishSelection(parts, rows, visible), [parts, rows, visible]);
   const canStartSelection = !isLocked && !saving && visible.some((expense) => !expense.isPaid);
@@ -326,7 +314,7 @@ export function ExpenseList({
           <div>
             <h2 className="text-lg font-semibold tracking-[-0.03em]">Utgifter</h2>
             <p className="text-xs tabular-nums text-[var(--color-muted)]" role="status">
-              {saving ? "Sparar..." : `${visible.length} av ${expenses.length} ${expenses.length === 1 ? "post" : "poster"}`}
+              {count}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -518,25 +506,13 @@ export function ExpenseList({
         ) : null}
       </div>
 
-      {errors.size > 0 && (
-        <div className="sticky top-[calc(4.5rem+env(safe-area-inset-top))] z-20 grid max-h-[30dvh] gap-1 overflow-y-auto rounded-2xl bg-[#301a1d] text-sm text-[var(--color-danger)] shadow-lg lg:top-3">
-          {Array.from(errors, ([id, message]) => (
-            <div key={id} role="alert" className="flex items-center justify-between gap-2 py-1 pl-3 pr-1">
-              <span className="min-w-0">{message}</span>
-              <button type="button" onClick={() => dismissError(id)} aria-label="Stäng felmeddelande" className="icon-action-button">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
       {visible.length > 0 ? (
         <div className="grid min-w-0 gap-2">
           {visible.slice(0, limit).map((expense) => (
             <ExpenseItem
               key={expense.id}
-              expense={expense}
+              expense={originals.get(expense.id) ?? expense}
+              payment={updates.get(expense.id)}
               monthId={monthId}
               returnTo={returnTo}
               isLocked={isLocked}

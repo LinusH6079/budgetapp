@@ -3,6 +3,7 @@ import type { PersonSlot } from "@/lib/budget-calculations";
 export type PaymentTarget = PersonSlot | "FULL";
 
 export type PaymentStatus = {
+  updatedAt?: Date;
   isPaid: boolean;
   paidAt: Date | null;
   firstPersonPaidAt: Date | null;
@@ -15,6 +16,20 @@ type PaymentChange = {
   paid: boolean;
   at: Date;
 };
+
+// Only send the fields needed to compare against the original database row.
+// The second tap on a row must use the first receipt, not the optimistic dates.
+export function paymentSnapshot(
+  expense: { origin: string; amount: number; firstPersonSharePercent: number | null },
+  confirmed: PaymentStatus,
+) {
+  const { updatedAt, isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt } = confirmed;
+  if (expense.origin !== "STANDARD" || !updatedAt || confirmed.swishId !== null) return undefined;
+  return {
+    amount: expense.amount, firstPersonSharePercent: expense.firstPersonSharePercent,
+    updatedAt, isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt,
+  };
+}
 
 export type PaymentQueue = {
   confirmed: PaymentStatus;
@@ -87,6 +102,7 @@ export function projectedPayment({ confirmed, changes }: PaymentQueue): PaymentS
     const second = target === "SECOND_PERSON" ? nextPaidAt : status.secondPersonPaidAt ?? legacy;
     const isPaid = Boolean(first && second);
     return {
+      updatedAt: status.updatedAt,
       isPaid,
       paidAt: isPaid ? at : null,
       firstPersonPaidAt: first,
@@ -106,9 +122,16 @@ export function applyPaymentOverride<T extends PaymentStatus & { updatedAt: Date
   expense: T,
   override?: PaymentOverride,
 ): T {
-  if (!override || (!override.pending && expense.updatedAt.getTime() !== override.sourceUpdatedAt)) {
-    return expense;
+  if (!override) return expense;
+  const version = override.status.updatedAt;
+  // Several confirmed writes can arrive before the next page render. Keep
+  // the latest receipt for edits, but let a newer server snapshot win.
+  if (!override.pending) {
+    if (version ? expense.updatedAt >= version : expense.updatedAt.getTime() !== override.sourceUpdatedAt) {
+      return expense;
+    }
   }
   const { isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt, swishId } = override.status;
-  return { ...expense, isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt, swishId };
+  const updatedAt = version && version > expense.updatedAt ? version : expense.updatedAt;
+  return { ...expense, updatedAt, isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt, swishId };
 }

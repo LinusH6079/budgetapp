@@ -457,6 +457,15 @@ const reviewedExpenseSchema = z.object({
 });
 
 export const toggleExpensePaidSchema = z.object({
+  snapshot: z.object({
+    amount: z.number().int().nonnegative().max(2_147_483_647),
+    firstPersonSharePercent: z.number().int().min(0).max(100).nullable(),
+    updatedAt: z.date(),
+    isPaid: z.boolean(),
+    paidAt: z.date().nullable(),
+    firstPersonPaidAt: z.date().nullable(),
+    secondPersonPaidAt: z.date().nullable(),
+  }).optional(),
   expectedPaidAt: z.string().datetime().nullable(),
   expenseId: z.string().cuid(),
   monthId: z.string().cuid(),
@@ -466,6 +475,8 @@ export const toggleExpensePaidSchema = z.object({
     .enum([PayerType.FIRST_PERSON, PayerType.SECOND_PERSON])
     .optional(),
 });
+
+export type ToggleExpensePaidInput = z.infer<typeof toggleExpensePaidSchema>;
 
 export const settleExpensesWithSwishSchema = z.object({
   monthId: z.string().cuid(),

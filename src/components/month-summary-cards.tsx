@@ -1,5 +1,10 @@
+"use client";
+
+import { useMemo } from "react";
+
 import { CategoryBreakdown } from "@/components/category-breakdown";
-import type { buildMonthSummary, PersonSummary } from "@/lib/budget-calculations";
+import { useMonthExpenses } from "@/components/month-expenses";
+import { buildMonthSummary, type BudgetComputationInput, type PersonSummary } from "@/lib/budget-calculations";
 import { formatMonthLabel, getPreviousMonthKey } from "@/lib/date";
 import { formatCurrency } from "@/lib/money";
 
@@ -33,11 +38,16 @@ function Breakdown({
   );
 }
 
-export function MonthSummaryCards({ summary, previousSummary, monthKey }: {
-  summary: Summary;
+export function MonthSummaryCards({ orderedMembers, snapshots, previousSummary, monthKey }: {
+  orderedMembers: BudgetComputationInput["orderedMembers"];
+  snapshots: BudgetComputationInput["snapshots"];
   previousSummary: Summary | null;
   monthKey: string;
 }) {
+  const { rows } = useMonthExpenses();
+  const summary = useMemo(() => buildMonthSummary({
+    monthKey, orderedMembers, snapshots, expenses: rows,
+  }), [monthKey, orderedMembers, snapshots, rows]);
   const difference = previousSummary?.unexplainedDifferenceFromPreviousMonth;
   const previousMonth = formatMonthLabel(getPreviousMonthKey(monthKey));
 

@@ -86,6 +86,84 @@ async function checkViewport(page: Page) {
   assert.ok(overflow <= 1, "Horizontal overflow on " + new URL(page.url()).pathname);
 }
 
+async function exerciseImmediatePayment(page: Page) {
+  const endpoint = (url: URL) => url.origin === new URL(page.url()).origin && url.pathname === monthPath;
+  const row = page.getByRole("article").filter({ hasText: "Vatten" });
+  const edit = button(row, "Redigera utgift · Vatten");
+  const mark = button(row, /Markera som betald · Vatten · Sam/);
+  const undo = button(row, /Markera som obetald · Vatten · Sam/);
+  const index = page.getByRole("link", { name: "Alla månader", exact: true });
+  const current = page.locator(`main a[href="${monthPath}"]`).first();
+  // Open the prefetched active month, which may be cached again on return.
+  await index.click();
+  await current.click();
+  await tab(page, "Utgifter").click();
+  const dialog = page.getByRole("dialog");
+  const version = async () => {
+    await edit.click();
+    const updatedAt = await dialog.locator("input[name=updatedAt]").inputValue();
+    await button(dialog, "Stäng").click();
+    return updatedAt;
+  };
+  const original = await version();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() === "POST") await gate;
+    await route.continue();
+  });
+  const response = page.waitForResponse((result) =>
+    result.request().method() === "POST" && endpoint(new URL(result.url())),
+  );
+  try {
+    await mark.click();
+    await undo.waitFor();
+    assert.equal(await undo.getAttribute("aria-pressed"), "true");
+    assert.equal(await row.getAttribute("aria-busy"), "true");
+    assert.equal(await row.locator(".spinner").count(), 0);
+    assert.ok(await edit.isVisible() && await edit.isDisabled());
+    await tab(page, "Översikt").click();
+    // Both the household and Sam must show the exact 73.90 reduction
+    // while no payment request has yet reached the server.
+    const summary = page.getByRole("tabpanel");
+    await summary.getByText("274,91 kr", { exact: true }).waitFor();
+    assert.equal(await summary.getByText("26 747,83 kr", { exact: true }).count(), 2);
+    await tab(page, "Utgifter").click();
+    await page.getByRole("status").filter({ hasText: "Sparar…" }).waitFor();
+    await checkViewport(page);
+    // Reopen the same month while the original request is still in flight.
+    // The newly mounted row must subscribe to the pending save, too.
+    await index.click();
+    await current.click();
+    await tab(page, "Utgifter").click();
+    await undo.waitFor();
+    assert.equal(await row.getAttribute("aria-busy"), "true");
+    assert.ok(await edit.isDisabled());
+  } finally {
+    release();
+  }
+  const receipt = await response;
+  await page.unroute(endpoint);
+  assert.ok(receipt.ok());
+  assert.ok((await receipt.body()).length < 4096, "An ordinary save must not resend the whole month");
+  await row.and(page.locator('[aria-busy="false"]')).waitFor();
+  assert.notEqual(await version(), original, "Editing must use the version from the save");
+  await index.click();
+  await current.click();
+  await tab(page, "Utgifter").click();
+  await undo.waitFor();
+  await undo.click();
+  await mark.waitFor();
+  await row.and(page.locator('[aria-busy="false"]')).waitFor();
+  await tab(page, "Översikt").click();
+  await page.getByRole("tabpanel").getByText("348,81 kr", { exact: true }).first().waitFor();
+  await tab(page, "Utgifter").click();
+  await index.click();
+  await current.waitFor();
+  await page.goBack();
+  await mark.waitFor();
+}
+
 async function exerciseConnectionLoss(page: Page) {
   const endpoint = (url: URL) => url.origin === new URL(page.url()).origin && url.pathname === monthPath;
   const mark = button(page, /Markera som betald · Vatten · Sam/);
@@ -101,6 +179,10 @@ async function exerciseConnectionLoss(page: Page) {
   });
   await mark.click();
   const alert = page.getByRole("alert").filter({ hasText: /Vatten.*Anslutningen bröts/ });
+  await tab(page, "Översikt").click();
+  await alert.waitFor();
+  await page.getByRole("tabpanel").getByText("348,81 kr", { exact: true }).first().waitFor();
+  await tab(page, "Utgifter").click();
   await alert.waitFor();
   await settled();
   await mark.waitFor();
@@ -642,6 +724,7 @@ async function journey(browser: Browser, origin: string, mobile: boolean, emails
     await page.getByRole("searchbox").fill("elrakn");
     assert.equal(await page.getByRole("article").count(), 1);
     await page.getByRole("searchbox").fill("");
+    await exerciseImmediatePayment(page);
     await exerciseSharedEdits(page, partner);
     await exerciseQueuedUndos(page, partner);
     await exerciseConnectionLoss(page);

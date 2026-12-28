@@ -29,6 +29,14 @@ The supplied workspace at `335d2f2` contains a Swedish, two-person household bud
 4. Review the rendered result at narrow and wide widths. Exercise successful and rejected actions with test data, dual sessions, history navigation and keyboard-only interaction.
 5. Have independent reviewers recheck the changes. Resolve findings, repeat the critical checks, run the full tests, lint, type check and production build. Summarize evidence and open limitations in [PROGRESS.md](PROGRESS.md).
 
+## Follow-up from the payment latency report
+
+The user reported a visible wait on an everyday paid/unpaid toggle after `7263545`. Prioritize this interaction separately from page speed.
+
+1. Measure the visual check, the time the row stays busy, SQL calls and the response size. Repeat with a direct test database and controlled database latency.
+2. Keep the row and balances responsive. Save an ordinary expense in one guarded statement. Preserve the full validation and synchronization path for conflicts, loans, annual savings and Swish.
+3. Hold and drop real requests in the local browser tests. Cover navigation during a save, partner changes, retries, locks, authorization, edit versions and accessible feedback. Compare the same profiles again and record the results in [PROGRESS.md](PROGRESS.md#payment-latency-follow-up).
+
 ## Outcome
 
 The P0 through P2 work above is implemented for Budgetkompis. Review passes covered onboarding, budget periods, shared payments, data boundaries, financing, annual savings, Playground and client interactions. The [engineering log](PROGRESS.md) tracks the experiments, verification results and remaining limits. The [visual comparison](docs/verification/README.md) shows the original and updated product with the same synthetic household.

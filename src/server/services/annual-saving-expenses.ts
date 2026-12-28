@@ -17,6 +17,7 @@ import {
   futureYearlySavingCycles,
   netReservedAmount,
 } from "@/lib/annual-budget-calculations";
+import { annualPlanRelations, type AnnualPlanItem } from "@/lib/types";
 
 type SyncAutomaticAnnualSavingExpensesInput = {
   tx: Prisma.TransactionClient;
@@ -24,6 +25,7 @@ type SyncAutomaticAnnualSavingExpensesInput = {
   actorUserId: string;
   now?: Date;
   annualBudgetItemIds?: string[];
+  loadedItems?: AnnualPlanItem[];
 };
 
 export async function syncAutomaticAnnualSavingExpenses({
@@ -32,48 +34,22 @@ export async function syncAutomaticAnnualSavingExpenses({
   actorUserId,
   now = new Date(),
   annualBudgetItemIds,
+  loadedItems,
 }: SyncAutomaticAnnualSavingExpensesInput) {
+  const remainingThisMonth = new Map<string, number>();
   if (annualBudgetItemIds && annualBudgetItemIds.length === 0) {
-    return;
+    return remainingThisMonth;
   }
 
   const currentMonthKey = annualBudgetCurrentMonthKey(now);
   const [items, months, memberCount] = await Promise.all([
-    tx.annualBudgetItem.findMany({
+    loadedItems ?? tx.annualBudgetItem.findMany({
       where: {
         householdId,
         isArchived: false,
         id: annualBudgetItemIds ? { in: annualBudgetItemIds } : undefined,
       },
-      include: {
-        entries: {
-          include: {
-            sourceExpense: {
-              select: {
-                budgetMonth: {
-                  select: {
-                    monthKey: true,
-                  },
-                },
-              },
-            },
-          },
-        },
-        savingRates: {
-          orderBy: {
-            startMonth: "asc",
-          },
-        },
-        savingOverrides: {
-          include: {
-            budgetMonth: {
-              select: {
-                monthKey: true,
-              },
-            },
-          },
-        },
-      },
+      include: annualPlanRelations,
     }),
     tx.budgetMonth.findMany({
       where: {
@@ -105,6 +81,9 @@ export async function syncAutomaticAnnualSavingExpenses({
             isPaid: true,
             firstPersonPaidAt: true,
             secondPersonPaidAt: true,
+            annualSavingSchedule: {
+              select: { budgetMonthId: true, annualBudgetItemId: true },
+            },
           },
         },
       },
@@ -118,6 +97,16 @@ export async function syncAutomaticAnnualSavingExpenses({
       },
     }),
   ]);
+
+  // Recheck at write time. Either partner can pay or lock a month while
+  // a dashboard request is calculating a replacement schedule.
+  const editableExpense = {
+    origin: ExpenseOrigin.ANNUAL_SAVING,
+    isPaid: false,
+    firstPersonPaidAt: null,
+    secondPersonPaidAt: null,
+    budgetMonth: { householdId, isLocked: false },
+  } as const;
 
   const activeItemIds = new Set(items.map((item) => item.id));
   const retainedExpenseIds = new Set<string>();
@@ -324,8 +313,22 @@ export async function syncAutomaticAnnualSavingExpenses({
       }
     }
 
+    // The automatic row already accounts for manual deposits, overrides and
+    // paid future months. A fixed row only needs its still-unpaid shares.
+    if (immutableMonthKeys.has(currentMonthKey)) {
+      const outstanding = immutableExpenses.reduce((total, expense) => {
+        if (expense.month.monthKey !== currentMonthKey) return total;
+        return total + expense.amount - expenseAnnualContributionAmount({
+          ...expense, hasActiveAnnualBudgetItem: true,
+        });
+      }, 0);
+      remainingThisMonth.set(item.id, outstanding);
+    } else if (allocationByMonth.has(currentMonthKey)) {
+      remainingThisMonth.set(item.id, allocationByMonth.get(currentMonthKey)!);
+    }
+
     for (const month of months) {
-      if (month.isLocked) {
+      if (month.isLocked || immutableMonthKeys.has(month.monthKey)) {
         continue;
       }
 
@@ -363,15 +366,18 @@ export async function syncAutomaticAnnualSavingExpenses({
           existingExpense.category !== data.category ||
           existingExpense.expenseType !== data.expenseType ||
           existingExpense.payerType !== data.payerType ||
-          existingExpense.firstPersonSharePercent !== data.firstPersonSharePercent ||
-          existingExpenses.length > 1
+          existingExpense.firstPersonSharePercent !== data.firstPersonSharePercent
         ) {
-          await tx.expense.update({
-            where: {
-              id: existingExpense.id,
-            },
+          await tx.expense.updateMany({
+            where: { id: existingExpense.id, ...editableExpense },
             data,
           });
+        }
+        // A dashboard visit should repair missing links, without rewriting
+        // every correctly linked schedule in the household.
+        const link = existingExpense.annualSavingSchedule;
+        if (link?.budgetMonthId === month.id && link.annualBudgetItemId === item.id) {
+          continue;
         }
         await tx.annualSavingSchedule.upsert({
           where: {
@@ -390,68 +396,19 @@ export async function syncAutomaticAnnualSavingExpenses({
           },
         });
       } else {
-        const schedule = await tx.annualSavingSchedule.upsert({
-          where: {
-            budgetMonthId_annualBudgetItemId: {
-              budgetMonthId: month.id,
-              annualBudgetItemId: item.id,
-            },
-          },
-          create: {
-            budgetMonth: {
-              connect: {
-                id: month.id,
-              },
-            },
-            annualBudgetItem: {
-              connect: {
-                id: item.id,
-              },
-            },
-            expense: {
-              create: {
-                name: data.name,
-                amount: data.amount,
-                category: data.category,
-                expenseType: data.expenseType,
-                origin: data.origin,
-                planningType: data.planningType,
-                payerType: data.payerType,
-                firstPersonSharePercent: data.firstPersonSharePercent,
-                dueDate: data.dueDate,
-                note: data.note,
-                budgetMonth: {
-                  connect: {
-                    id: month.id,
-                  },
-                },
-                annualBudgetItem: {
-                  connect: {
-                    id: item.id,
-                  },
-                },
-                updatedByUser: {
-                  connect: {
-                    id: actorUserId,
-                  },
-                },
-              },
-            },
-          },
-          update: {
-            expense: {
-              update: data,
-            },
-          },
-          select: {
-            expense: {
-              select: {
-                id: true,
-              },
-            },
-          },
+        const created = await tx.expense.create({
+          data: { budgetMonthId: month.id, ...data },
+          select: { id: true },
         });
-        retainedExpenseIds.add(schedule.expense.id);
+        // A second request may already have created this month's schedule.
+        // Leave the winner's amount and payment history untouched.
+        const claim = await tx.annualSavingSchedule.createMany({
+          data: [{ budgetMonthId: month.id, annualBudgetItemId: item.id, expenseId: created.id }],
+          skipDuplicates: true,
+        });
+        if (!claim.count) {
+          await tx.expense.delete({ where: { id: created.id } });
+        }
       }
     }
   }
@@ -462,7 +419,7 @@ export async function syncAutomaticAnnualSavingExpenses({
       : month.expenses
           .filter(
             (expense) =>
-              !expense.isPaid &&
+              !expense.isPaid && !expense.firstPersonPaidAt && !expense.secondPersonPaidAt &&
               (!expense.annualBudgetItemId ||
                 !activeItemIds.has(expense.annualBudgetItemId) ||
                 !retainedExpenseIds.has(expense.id)),
@@ -473,10 +430,10 @@ export async function syncAutomaticAnnualSavingExpenses({
   if (staleExpenseIds.length > 0) {
     await tx.expense.deleteMany({
       where: {
-        id: {
-          in: staleExpenseIds,
-        },
+        id: { in: staleExpenseIds },
+        ...editableExpense,
       },
     });
   }
+  return remainingThisMonth;
 }

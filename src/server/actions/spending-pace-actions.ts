@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { requireUser } from "@/lib/session";
+import { actionError } from "@/server/services/access";
 import {
   spendingPaceEntryDeleteSchema,
   spendingPaceEntrySchema,
@@ -41,7 +42,7 @@ export async function saveSpendingPaceSettingsAction(formData: FormData) {
     redirectWithMessage(
       "/app",
       "error",
-      error instanceof Error ? error.message : "Kunde inte spara inställningen.",
+      actionError(error, "Kunde inte spara inställningen."),
     );
   }
 
@@ -72,7 +73,7 @@ export async function saveCurrentWeekSpendingAction(formData: FormData) {
     redirectWithMessage(
       "/app",
       "error",
-      error instanceof Error ? error.message : "Kunde inte spara veckobeloppet.",
+      actionError(error, "Kunde inte spara veckobeloppet."),
     );
   }
 
@@ -105,7 +106,7 @@ export async function deleteSpendingPaceEntryAction(input: {
     return {
       ok: false as const,
       message:
-        error instanceof Error ? error.message : "Kunde inte ta bort utgiften.",
+        actionError(error, "Kunde inte ta bort utgiften."),
     };
   }
 }

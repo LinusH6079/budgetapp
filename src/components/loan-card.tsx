@@ -1,120 +1,220 @@
-import { CalendarClock, Gauge, Plus, TrendingDown } from "lucide-react";
+"use client";
 
+import { CalendarClock, Gauge, TrendingDown } from "lucide-react";
+import { useState } from "react";
+
+import { AmountInput } from "@/components/amount-input";
 import { FormStatusButton } from "@/components/form-status-button";
 import { ModalLauncher } from "@/components/modal-launcher";
-import { formatCurrency } from "@/lib/money";
+import { PendingLink } from "@/components/pending-link";
+import { formatMonthLabel } from "@/lib/date";
+import { effectiveRate, type LoanRateInput } from "@/lib/loan-calculations";
+import { formatEditableAmount, formatCurrency } from "@/lib/money";
 import {
   addLoanExtraPaymentAction,
   adjustLoanInstallmentAction,
   changeLoanRateAction,
 } from "@/server/actions/loan-actions";
 
+type Installment = {
+  id: string;
+  monthKey: string;
+  principalAmount: number;
+  interestAmount: number;
+  feeAmount: number;
+  totalAmount: number;
+  isPaid: boolean;
+  isPartial: boolean;
+  isLocked: boolean;
+};
 type LoanCardProps = {
   loan: {
     id: string;
     name: string;
     initialPrincipal: number;
     remainingPrincipal: number;
-    termMonths: number;
     amortizationType: "ANNUITY" | "STRAIGHT";
     startMonth: string;
-    ratePeriods: Array<{ startMonth: string; annualInterestBps: number }>;
-    installments: Array<{
-      id: string;
-      monthKey: string;
-      principalAmount: number;
-      interestAmount: number;
-      feeAmount: number;
-      totalAmount: number;
-      expense: { isPaid: boolean } | null;
-    }>;
-    nextInstallment: {
-      id: string;
-      monthKey: string;
-      totalAmount: number;
-    } | null;
+    ratePeriods: LoanRateInput[];
+    installments: Installment[];
+    nextInstallment: Installment | null;
   };
   months: Array<{ id: string; monthKey: string }>;
+  currentMonth: string;
 };
 
-export function LoanCard({ loan, months }: LoanCardProps) {
+function PaymentPlan({ rows, name }: { rows: Installment[]; name: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details className="mt-4 border-t border-[var(--color-line)] pt-1" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary className="cursor-pointer py-3 text-sm font-medium text-[var(--color-muted)]">
+        {expanded ? "Dölj" : "Visa"} betalplan · {rows.length} {rows.length === 1 ? "månad" : "månader"}
+      </summary>
+      {expanded ? (
+        <ol
+          tabIndex={0}
+          aria-label={`Betalplan för ${name}`}
+          className="max-h-80 divide-y divide-[var(--color-line)] overflow-y-auto overscroll-contain px-1 pb-2"
+        >
+          {rows.map((row) => (
+            <li key={row.id} className="py-2 text-sm [content-visibility:auto] [contain-intrinsic-size:auto_5rem]">
+              <div className="flex flex-wrap justify-between gap-1">
+                <p className="font-medium capitalize">{formatMonthLabel(row.monthKey)}</p>
+                <p className="font-semibold">{formatCurrency(row.totalAmount)}</p>
+              </div>
+              <p className="mt-1 text-xs leading-5 text-[var(--color-muted)]">
+                Amortering {formatCurrency(row.principalAmount)} · Ränta {formatCurrency(row.interestAmount)}
+                {row.feeAmount > 0 ? ` · Avgift ${formatCurrency(row.feeAmount)}` : ""}
+              </p>
+              <p className={`text-xs ${row.isPaid ? "text-[var(--color-mint)]" : "text-[var(--color-muted)]"}`}>
+                {row.isPaid ? "Betald" : row.isPartial ? "Delvis betald" : "Planerad"}{row.isLocked && " · Låst månad"}
+              </p>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </details>
+  );
+}
+
+export function LoanCard({ loan, months, currentMonth }: LoanCardProps) {
   const paidFraction = loan.initialPrincipal > 0
-    ? Math.min(1, 1 - loan.remainingPrincipal / loan.initialPrincipal)
-    : 1;
-  const currentRate = loan.ratePeriods.at(-1)?.annualInterestBps ?? 0;
-  const futureMonths = loan.installments.filter((row) => !row.expense?.isPaid);
+    ? Math.min(1, 1 - loan.remainingPrincipal / loan.initialPrincipal) : 1;
+  const upcoming = loan.startMonth > currentMonth;
+  const rate = effectiveRate(loan.ratePeriods, upcoming ? loan.startMonth : currentMonth);
+  const nextRate = loan.ratePeriods.find((row) => row.startMonth > currentMonth && row.startMonth > loan.startMonth);
+  const next = loan.nextInstallment;
+  const lastProtected = loan.installments.reduce((latest, row, index) =>
+    row.isPaid || row.isPartial || row.isLocked ? index : latest, -1,
+  );
+  const editable = loan.installments.slice(lastProtected + 1);
+  const planKeys = new Set(loan.installments.map((row) => row.monthKey));
+  const extraMonths = months.filter((month) => planKeys.has(month.monthKey));
+  const previous = loan.installments[loan.installments.findIndex((row) => row.id === next?.id) - 1];
+  const targets = months.filter((month) =>
+    month.monthKey >= loan.startMonth && (!previous || month.monthKey > previous.monthKey),
+  );
+  const canAdjust = next && editable[0]?.id === next.id && targets.length > 0;
+  const formatRate = (value: number) => (value / 100).toLocaleString("sv-SE", { minimumFractionDigits: 2 }) + " %";
 
   return (
-    <article className="rounded-[19px] border border-[var(--color-line)] bg-[var(--color-elevated)] px-3.5 py-3.5">
+    <article className="app-panel min-w-0 px-4 pb-1 pt-4 sm:px-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold">{loan.name}</p>
-          <p className="mt-1 text-[10px] text-[var(--color-muted)]">
-            {loan.amortizationType === "ANNUITY" ? "Annuitet" : "Rak amortering"} · {(currentRate / 100).toLocaleString("sv-SE", { minimumFractionDigits: 2 })} %
+          <h3 className="text-lg font-semibold tracking-tight">{loan.name}</h3>
+          <p className="mt-1 text-sm text-[var(--color-muted)]">
+            {loan.amortizationType === "ANNUITY" ? "Annuitet" : "Rak amortering"} · {formatRate(rate)}
           </p>
+          {nextRate && (
+            <p className="mt-1 text-xs text-[var(--color-lilac)]">
+              {formatRate(nextRate.annualInterestBps)} från {formatMonthLabel(nextRate.startMonth)}
+            </p>
+          )}
         </div>
-        <span className="rounded-full bg-white/5 px-2 py-1 text-[9px] font-medium text-[#86efac]">Aktivt</span>
+        <span className="pill-tag bg-white/5 text-[var(--color-mint)]">{upcoming ? "Kommande" : "Aktivt"}</span>
+      </div>
+      <dl className="mt-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <dt className="eyebrow-label">Restskuld</dt>
+          <dd className="mt-1 text-xl font-semibold tracking-tight">{formatCurrency(loan.remainingPrincipal)}</dd>
+        </div>
+        {next && (
+          <div className="text-right">
+            <dt className="text-xs text-[var(--color-muted)]">Nästa · {formatMonthLabel(next.monthKey, "short")}</dt>
+            <dd className="mt-1 font-semibold">{formatCurrency(next.totalAmount)}</dd>
+          </div>
+        )}
+      </dl>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
+        <div className="h-full rounded-full bg-[var(--color-mint)]" style={{ width: `${paidFraction * 100}%` }} />
       </div>
 
-      <div className="mt-3 flex items-end justify-between gap-3">
-        <div><p className="eyebrow-label">Restskuld</p><p className="mt-1 text-xl font-semibold tracking-[-0.04em]">{formatCurrency(loan.remainingPrincipal)}</p></div>
-        {loan.nextInstallment ? <div className="text-right"><p className="text-[10px] text-[var(--color-muted)]">Nästa · {loan.nextInstallment.monthKey}</p><p className="mt-1 text-sm font-semibold">{formatCurrency(loan.nextInstallment.totalAmount)}</p></div> : null}
-      </div>
-      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/5"><div className="h-full rounded-full bg-[var(--color-accent-strong)]" style={{ width: `${paidFraction * 100}%` }} /></div>
-
-      <div className="mt-3 grid grid-cols-3 gap-2">
-        <ModalLauncher
-          title="Ändra ränta"
-          description="Framtida obetalda månader räknas om från vald månad."
-          trigger={<span className="action-button action-secondary w-full justify-center"><Gauge className="h-4 w-4" /> Ränta</span>}
-        >
-          <form action={changeLoanRateAction} className="grid gap-3">
-            <input type="hidden" name="loanId" value={loan.id} />
-            <label><span className="mb-1.5 block text-xs font-medium">Från budgetmånad</span><select name="startMonth" required>{futureMonths.map((row) => <option key={row.id} value={row.monthKey}>{row.monthKey}</option>)}</select></label>
-            <label><span className="mb-1.5 block text-xs font-medium">Ny ränta</span><input name="annualInterestRate" inputMode="decimal" defaultValue={(currentRate / 100).toFixed(2)} required /></label>
-            <FormStatusButton className="action-primary w-full justify-center" pendingLabel="Räknar om...">Spara ny ränta</FormStatusButton>
-          </form>
-        </ModalLauncher>
-        <ModalLauncher
-          title="Extra amortering"
-          description="När utgiften betalas kortas lånets återstående löptid."
-          trigger={<span className="action-button action-secondary w-full justify-center"><TrendingDown className="h-4 w-4" /> Extra</span>}
-        >
-          <form action={addLoanExtraPaymentAction} className="grid gap-3">
-            <input type="hidden" name="loanId" value={loan.id} />
-            <label><span className="mb-1.5 block text-xs font-medium">Budgetmånad</span><select name="monthId" required>{months.map((month) => <option key={month.id} value={month.id}>{month.monthKey}</option>)}</select></label>
-            <label><span className="mb-1.5 block text-xs font-medium">Belopp</span><input name="amount" inputMode="decimal" placeholder="5000" required /></label>
-            <FormStatusButton className="action-primary w-full justify-center" pendingLabel="Lägger till..."><Plus className="h-4 w-4" /> Lägg till i budgeten</FormStatusButton>
-          </form>
-        </ModalLauncher>
-        {loan.nextInstallment ? (
+      <div className="mt-4 flex flex-wrap gap-2">
+        {editable.length > 0 ? (
+          <ModalLauncher
+            title="Ändra ränta"
+            triggerLabel={`Ändra ränta för ${loan.name}`}
+            description="Obetalda månader räknas om från vald månad. Senare ränteändringar behålls."
+            triggerClassName="action-button action-secondary grow"
+            trigger={<><Gauge className="h-4 w-4" aria-hidden /> Ränta</>}
+          >
+            <form action={changeLoanRateAction} className="grid gap-3">
+              <input type="hidden" name="loanId" value={loan.id} />
+              <label>
+                <span className="mb-1.5 block text-sm font-medium">Från budgetmånad</span>
+                <select name="startMonth" required>
+                  {editable.map((row) => <option key={row.id} value={row.monthKey}>{formatMonthLabel(row.monthKey)}</option>)}
+                </select>
+              </label>
+              <label>
+                <span className="mb-1.5 block text-sm font-medium">Ny ränta i procent</span>
+                <AmountInput name="annualInterestRate" interestRate placeholder={(rate / 100).toFixed(2).replace(".", ",")} required />
+              </label>
+              <FormStatusButton className="action-primary" pendingLabel="Räknar om…">Spara ny ränta</FormStatusButton>
+            </form>
+          </ModalLauncher>
+        ) : null}
+        {extraMonths.length > 0 ? (
+          <ModalLauncher
+            title="Extra amortering"
+            triggerLabel={`Extra amortering för ${loan.name}`}
+            description="När utgiften markeras som betald räknas lånets återstående löptid om."
+            triggerClassName="action-button action-secondary grow"
+            trigger={<><TrendingDown className="h-4 w-4" aria-hidden /> Extra</>}
+          >
+            <form action={addLoanExtraPaymentAction} className="grid gap-3">
+              <input type="hidden" name="loanId" value={loan.id} />
+              <label>
+                <span className="mb-1.5 block text-sm font-medium">Budgetmånad</span>
+                <select name="monthId" required defaultValue="">
+                  <option value="" disabled>Välj månad</option>
+                  {extraMonths.map((month) => <option key={month.id} value={month.id}>{formatMonthLabel(month.monthKey)}</option>)}
+                </select>
+              </label>
+              <label>
+                <span className="mb-1.5 block text-sm font-medium">Belopp (kr)</span>
+                <AmountInput name="amount" positive placeholder="5000" required />
+              </label>
+              <FormStatusButton className="action-primary" pendingLabel="Lägger till…">Lägg till i budgeten</FormStatusButton>
+            </form>
+          </ModalLauncher>
+        ) : null}
+        {canAdjust && next ? (
           <ModalLauncher
             title="Justera betalning"
-            description="Flytta nästa betalning eller ändra beloppet. Senare månader räknas om."
-            trigger={<span className="action-button action-secondary w-full justify-center"><CalendarClock className="h-4 w-4" /><span className="sr-only sm:not-sr-only">Justera</span></span>}
+            triggerLabel={`Justera betalning för ${loan.name}`}
+            description={`Flytta betalningen för ${formatMonthLabel(next.monthKey)} eller ändra beloppet. Senare månader räknas om.`}
+            triggerClassName="action-button action-secondary grow"
+            trigger={<><CalendarClock className="h-4 w-4" aria-hidden /> Justera</>}
           >
             <form action={adjustLoanInstallmentAction} className="grid gap-3">
               <input type="hidden" name="loanId" value={loan.id} />
-              <input type="hidden" name="installmentId" value={loan.nextInstallment.id} />
-              <label><span className="mb-1.5 block text-xs font-medium">Budgetmånad</span><select name="monthId" defaultValue={months.find((month) => month.monthKey === loan.nextInstallment?.monthKey)?.id} required>{months.map((month) => <option key={month.id} value={month.id}>{month.monthKey}</option>)}</select></label>
-              <label><span className="mb-1.5 block text-xs font-medium">Totalt belopp</span><input name="totalAmount" inputMode="decimal" defaultValue={(loan.nextInstallment.totalAmount / 100).toFixed(2)} required /></label>
-              <FormStatusButton className="action-primary w-full justify-center" pendingLabel="Räknar om...">Spara justering</FormStatusButton>
+              <input type="hidden" name="installmentId" value={next.id} />
+              <label>
+                <span className="mb-1.5 block text-sm font-medium">Budgetmånad</span>
+                <select name="monthId" defaultValue={targets.find((month) => month.monthKey === next.monthKey)?.id ?? ""} required>
+                  <option value="" disabled>Välj månad</option>
+                  {targets.map((month) => <option key={month.id} value={month.id}>{formatMonthLabel(month.monthKey)}</option>)}
+                </select>
+              </label>
+              <label>
+                <span className="mb-1.5 block text-sm font-medium">Totalt belopp (kr)</span>
+                <AmountInput name="totalAmount" positive defaultValue={formatEditableAmount(next.totalAmount)} required />
+              </label>
+              <FormStatusButton className="action-primary" pendingLabel="Räknar om…">Spara justering</FormStatusButton>
             </form>
           </ModalLauncher>
         ) : null}
       </div>
-
-      <details className="mt-3 border-t border-[var(--color-line)] pt-3">
-        <summary className="cursor-pointer text-xs font-medium text-[var(--color-muted)]">Visa betalplan · {loan.installments.length} månader</summary>
-        <div className="mt-2 max-h-52 space-y-1 overflow-y-auto overscroll-contain no-scrollbar">
-          {loan.installments.map((row) => (
-            <div key={row.id} className="flex items-center justify-between gap-3 rounded-xl bg-white/[0.025] px-3 py-2 text-xs">
-              <div><p className="font-medium">{row.monthKey}</p><p className="mt-0.5 text-[9px] text-[var(--color-muted)]">Amort. {formatCurrency(row.principalAmount)} · ränta {formatCurrency(row.interestAmount)}</p></div>
-              <div className="text-right"><p className="font-semibold">{formatCurrency(row.totalAmount)}</p><p className={`mt-0.5 text-[9px] ${row.expense?.isPaid ? "text-[#86efac]" : "text-[var(--color-muted)]"}`}>{row.expense?.isPaid ? "Betald" : "Planerad"}</p></div>
-            </div>
-          ))}
-        </div>
-      </details>
+      {!extraMonths.length ? (
+        <p className="muted mt-3">
+          Extra amortering kräver en öppen <PendingLink href="/app/months" className="underline underline-offset-2">budgetmånad</PendingLink> i betalplanen.
+        </p>
+      ) : null}
+      {next && !canAdjust && lastProtected >= 0 && (
+        <p className="muted mt-3">En registrerad betalning eller låst månad hindrar justering av nästa betalning.</p>
+      )}
+      <PaymentPlan rows={loan.installments} name={loan.name} />
     </article>
   );
 }

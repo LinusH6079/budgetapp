@@ -1,12 +1,14 @@
 "use server";
 
 import { requireUser } from "@/lib/session";
+import { actionError } from "@/server/services/access";
 import {
   annualBudgetItemSchema,
   annualContributionSchema,
   annualSavingRateSchema,
   deleteAnnualSavingRateSchema,
-  annualItemIdSchema,
+  reviewedAnnualItemSchema,
+  undoAnnualContributionSchema,
   settleAnnualBudgetItemSchema,
 } from "@/lib/validations";
 import {
@@ -27,6 +29,7 @@ export async function saveAnnualBudgetItemAction(formData: FormData) {
   const user = await requireUser();
   const parsed = annualBudgetItemSchema.safeParse({
     itemId: formData.get("itemId"),
+    expectedUpdatedAt: formData.get("expectedUpdatedAt") ?? undefined,
     name: formData.get("name"),
     targetAmount: formData.get("targetAmount"),
     savingStartMonth: formData.get("savingStartMonth"),
@@ -53,6 +56,7 @@ export async function saveAnnualBudgetItemAction(formData: FormData) {
     await upsertAnnualBudgetItemForUser({
       actorUserId: user.id,
       itemId: parsed.data.itemId || null,
+      expectedUpdatedAt: parsed.data.expectedUpdatedAt,
       name: parsed.data.name,
       targetAmount: parsed.data.targetAmount,
       savingStartMonth: parsed.data.savingStartMonth,
@@ -70,7 +74,7 @@ export async function saveAnnualBudgetItemAction(formData: FormData) {
     redirectWithMessage(
       RETURN_TO,
       "error",
-      error instanceof Error ? error.message : "Kunde inte spara årskostnaden.",
+      actionError(error, "Kunde inte spara årskostnaden."),
     );
   }
 
@@ -81,6 +85,7 @@ export async function saveAnnualBudgetItemAction(formData: FormData) {
 export async function saveAnnualSavingRateAction(formData: FormData) {
   const user = await requireUser();
   const parsed = annualSavingRateSchema.safeParse({
+    expectedUpdatedAt: formData.get("expectedUpdatedAt"),
     itemId: formData.get("itemId"),
     startMonth: formData.get("startMonth"),
     endMonth: formData.get("endMonth") ?? "",
@@ -97,6 +102,7 @@ export async function saveAnnualSavingRateAction(formData: FormData) {
 
   try {
     await upsertAnnualSavingRateForUser({
+      expectedUpdatedAt: parsed.data.expectedUpdatedAt,
       actorUserId: user.id,
       itemId: parsed.data.itemId,
       startMonth: parsed.data.startMonth,
@@ -107,7 +113,7 @@ export async function saveAnnualSavingRateAction(formData: FormData) {
     redirectWithMessage(
       RETURN_TO,
       "error",
-      error instanceof Error ? error.message : "Kunde inte spara sparsteget.",
+      actionError(error, "Kunde inte spara sparsteget."),
     );
   }
 
@@ -118,6 +124,7 @@ export async function saveAnnualSavingRateAction(formData: FormData) {
 export async function deleteAnnualSavingRateAction(formData: FormData) {
   const user = await requireUser();
   const parsed = deleteAnnualSavingRateSchema.safeParse({
+    expectedUpdatedAt: formData.get("expectedUpdatedAt"),
     itemId: formData.get("itemId"),
     rateId: formData.get("rateId"),
   });
@@ -128,6 +135,7 @@ export async function deleteAnnualSavingRateAction(formData: FormData) {
 
   try {
     await deleteAnnualSavingRateForUser({
+      expectedUpdatedAt: parsed.data.expectedUpdatedAt,
       actorUserId: user.id,
       itemId: parsed.data.itemId,
       rateId: parsed.data.rateId,
@@ -136,7 +144,7 @@ export async function deleteAnnualSavingRateAction(formData: FormData) {
     redirectWithMessage(
       RETURN_TO,
       "error",
-      error instanceof Error ? error.message : "Kunde inte ta bort sparsteget.",
+      actionError(error, "Kunde inte ta bort sparsteget."),
     );
   }
 
@@ -169,7 +177,7 @@ export async function addAnnualContributionAction(formData: FormData) {
     redirectWithMessage(
       RETURN_TO,
       "error",
-      error instanceof Error ? error.message : "Kunde inte lägga till sparandet.",
+      actionError(error, "Kunde inte lägga till sparandet."),
     );
   }
 
@@ -179,7 +187,8 @@ export async function addAnnualContributionAction(formData: FormData) {
 
 export async function undoAnnualContributionAction(formData: FormData) {
   const user = await requireUser();
-  const parsed = annualItemIdSchema.safeParse({
+  const parsed = undoAnnualContributionSchema.safeParse({
+    entryId: formData.get("entryId"),
     itemId: formData.get("itemId"),
   });
 
@@ -189,6 +198,7 @@ export async function undoAnnualContributionAction(formData: FormData) {
 
   try {
     await undoLatestAnnualContributionForUser({
+      entryId: parsed.data.entryId,
       actorUserId: user.id,
       itemId: parsed.data.itemId,
     });
@@ -196,7 +206,7 @@ export async function undoAnnualContributionAction(formData: FormData) {
     redirectWithMessage(
       RETURN_TO,
       "error",
-      error instanceof Error ? error.message : "Kunde inte ångra insättningen.",
+      actionError(error, "Kunde inte ångra insättningen."),
     );
   }
 
@@ -206,8 +216,9 @@ export async function undoAnnualContributionAction(formData: FormData) {
 
 export async function archiveAnnualBudgetItemAction(formData: FormData) {
   const user = await requireUser();
-  const parsed = annualItemIdSchema.safeParse({
+  const parsed = reviewedAnnualItemSchema.safeParse({
     itemId: formData.get("itemId"),
+    expectedUpdatedAt: formData.get("expectedUpdatedAt"),
   });
 
   if (!parsed.success) {
@@ -218,12 +229,13 @@ export async function archiveAnnualBudgetItemAction(formData: FormData) {
     await archiveAnnualBudgetItemForUser({
       actorUserId: user.id,
       itemId: parsed.data.itemId,
+      expectedUpdatedAt: parsed.data.expectedUpdatedAt,
     });
   } catch (error) {
     redirectWithMessage(
       RETURN_TO,
       "error",
-      error instanceof Error ? error.message : "Kunde inte avsluta årskostnaden.",
+      actionError(error, "Kunde inte avsluta årskostnaden."),
     );
   }
 
@@ -234,6 +246,8 @@ export async function archiveAnnualBudgetItemAction(formData: FormData) {
 export async function settleAnnualBudgetItemAction(formData: FormData) {
   const user = await requireUser();
   const parsed = settleAnnualBudgetItemSchema.safeParse({
+    expectedUpdatedAt: formData.get("expectedUpdatedAt"),
+    dueMonth: formData.get("dueMonth"),
     itemId: formData.get("itemId"),
     monthId: formData.get("monthId"),
     amount: formData.get("amount"),
@@ -250,6 +264,8 @@ export async function settleAnnualBudgetItemAction(formData: FormData) {
 
   try {
     await settleAnnualBudgetItemForUser({
+      expectedUpdatedAt: parsed.data.expectedUpdatedAt,
+      dueMonth: parsed.data.dueMonth,
       actorUserId: user.id,
       itemId: parsed.data.itemId,
       monthId: parsed.data.monthId,
@@ -260,7 +276,7 @@ export async function settleAnnualBudgetItemAction(formData: FormData) {
     redirectWithMessage(
       RETURN_TO,
       "error",
-      error instanceof Error ? error.message : "Kunde inte registrera kostnaden.",
+      actionError(error, "Kunde inte registrera kostnaden."),
     );
   }
 

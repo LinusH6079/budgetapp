@@ -12,23 +12,12 @@ import {
 import { z } from "zod";
 
 import { isMonthKey } from "@/lib/date";
-import { parseCurrencyInput } from "@/lib/money";
+import { parseCurrencyInput, parseInterestRate } from "@/lib/money";
 
-const moneyField = z
-  .union([z.string(), z.number()])
-  .transform((value, ctx) => {
+function decimalField(parse: (input: string | number) => number) {
+  return z.union([z.string(), z.number()]).transform((value, ctx) => {
     try {
-      const parsed = parseCurrencyInput(value);
-
-      if (parsed < 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "Belopp kan inte vara negativt.",
-        });
-        return z.NEVER;
-      }
-
-      return parsed;
+      return parse(value);
     } catch (error) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -37,23 +26,10 @@ const moneyField = z
       return z.NEVER;
     }
   });
+}
 
-const interestRateField = z
-  .union([z.string(), z.number()])
-  .transform((value, ctx) => {
-    const normalized = String(value).trim().replace(",", ".");
-    const percentage = Number(normalized);
-
-    if (!Number.isFinite(percentage) || percentage < 0 || percentage > 100) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Ange en ränta mellan 0 och 100 procent.",
-      });
-      return z.NEVER;
-    }
-
-    return Math.round(percentage * 100);
-  });
+const moneyField = decimalField(parseCurrencyInput);
+const interestRateField = decimalField(parseInterestRate);
 
 const loanOwnerSchema = z.enum([
   PayerType.FIRST_PERSON,
@@ -136,12 +112,14 @@ export const registerSchema = z.object({
   password: z
     .string()
     .min(8, "Lösenordet måste vara minst 8 tecken.")
-    .max(72, "Lösenordet är för långt."),
+    .max(72, "Lösenordet är för långt.")
+    .refine((value) => new TextEncoder().encode(value).length <= 72,
+      "Lösenordet är för långt. Bokstäver som å, ä och ö samt emoji tar mer plats."),
   inviteCode: z
     .string()
     .trim()
     .toUpperCase()
-    .max(32, "Invite-koden är för lång.")
+    .max(32, "Inbjudningskoden är för lång.")
     .optional()
     .or(z.literal("")),
 });
@@ -156,7 +134,7 @@ export const createHouseholdSchema = z.object({
 });
 
 export const joinHouseholdSchema = z.object({
-  code: z.string().trim().toUpperCase().min(4, "Ange en giltig invite-kod."),
+  code: z.string().trim().toUpperCase().min(4, "Ange en giltig inbjudningskod."),
 });
 
 export const createMonthSchema = z.object({
@@ -176,18 +154,23 @@ export const budgetScenarioIdSchema = z.object({
   scenarioId: z.string().cuid(),
 });
 
-export const updateBudgetScenarioSchema = z.object({
-  scenarioId: z.string().cuid(),
+const scenarioVersion = z.string().datetime("Öppna testbudgeten igen för att hämta de senaste uppgifterna.");
+
+export const reviewedBudgetScenarioSchema = budgetScenarioIdSchema.extend({
+  expectedUpdatedAt: scenarioVersion,
+});
+
+export const updateBudgetScenarioSchema = reviewedBudgetScenarioSchema.extend({
   name: z.string().trim().min(1, "Namn krävs.").max(120, "Namnet är för långt."),
 });
 
-export const updateBudgetScenarioNoteSchema = z.object({
-  scenarioId: z.string().cuid(),
+export const updateBudgetScenarioNoteSchema = reviewedBudgetScenarioSchema.extend({
   note: z.string().trim().max(2000, "Anteckningen är för lång."),
 });
 
 export const scenarioSnapshotSchema = z.object({
   scenarioId: z.string().cuid(),
+  expectedUpdatedAt: scenarioVersion.or(z.literal("")),
   userId: z.string().cuid(),
   incomeAmount: moneyField,
   carryOverAmount: moneyField,
@@ -196,25 +179,27 @@ export const scenarioSnapshotSchema = z.object({
 export const scenarioExpenseSchema = z.object({
   scenarioId: z.string().cuid(),
   expenseId: z.string().cuid().optional().or(z.literal("")),
+  expectedUpdatedAt: scenarioVersion.optional(),
   name: z.string().trim().min(1, "Namn krävs.").max(120, "Namnet är för långt."),
   amount: moneyField,
   category: z.string().trim().min(1, "Kategori krävs.").max(50, "Kategorin är för lång."),
   expenseType: z.nativeEnum(ExpenseType),
   payerType: z.nativeEnum(PayerType),
   firstPersonSharePercent: z.number().int().min(0).max(100).nullable().optional(),
-});
+}).refine((value) => !value.expenseId || value.expectedUpdatedAt, "Öppna testutgiften igen innan du sparar.");
 
 export const deleteScenarioExpenseSchema = z.object({
   scenarioId: z.string().cuid(),
   expenseId: z.string().cuid(),
+  expectedUpdatedAt: scenarioVersion,
 });
 
-export const promoteBudgetScenarioSchema = z.object({
-  scenarioId: z.string().cuid(),
+export const promoteBudgetScenarioSchema = reviewedBudgetScenarioSchema.extend({
   targetMonthKey: z.string().refine(isMonthKey, "Välj en giltig månad."),
 });
 
 export const updateMonthNoteSchema = z.object({
+  updatedAt: z.string().datetime("Öppna månaden igen för att redigera anteckningen."),
   monthId: z.string().cuid(),
   note: z.string().trim().max(2000, "Anteckningen är för lång."),
 });
@@ -230,6 +215,7 @@ export const deleteMonthSchema = z.object({
 });
 
 export const snapshotValueSchema = z.object({
+  updatedAt: z.string().datetime("Öppna månaden igen för att ändra beloppen.").or(z.literal("")),
   monthId: z.string().cuid(),
   userId: z.string().cuid(),
   incomeAmount: moneyField,
@@ -260,6 +246,7 @@ export const spendingPaceEntryDeleteSchema = z.object({
 
 export const annualBudgetItemSchema = z.object({
   itemId: z.string().cuid().optional().or(z.literal("")),
+  expectedUpdatedAt: z.string().datetime("Öppna årskostnaden igen.").optional(),
   name: z
     .string()
     .trim()
@@ -288,7 +275,7 @@ export const annualBudgetItemSchema = z.object({
   singleMonthOnly: z
     .enum(["true", "false"])
     .transform((value) => value === "true")
-    .default("false"),
+    .default(false),
   initialSavingMonth: z
     .string()
     .optional()
@@ -299,6 +286,14 @@ export const annualBudgetItemSchema = z.object({
     .or(z.literal("")),
   initialMonthlyAmount: moneyField.optional(),
 }).superRefine((value, ctx) => {
+  if (value.itemId && !value.expectedUpdatedAt) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["expectedUpdatedAt"],
+      message: "Öppna årskostnaden igen innan du sparar ändringarna.",
+    });
+  }
+
   if (value.dueMonth < value.savingStartMonth) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -366,9 +361,16 @@ export const annualBudgetItemSchema = z.object({
   }
 });
 
-export const annualSavingRateSchema = z
-  .object({
-    itemId: z.string().cuid(),
+const annualItemIdSchema = z.object({
+  itemId: z.string().cuid(),
+});
+
+export const reviewedAnnualItemSchema = annualItemIdSchema.extend({
+  expectedUpdatedAt: z.string().datetime("Öppna årskostnaden igen."),
+});
+
+export const annualSavingRateSchema = reviewedAnnualItemSchema
+  .extend({
     startMonth: z.string().refine(isMonthKey, "Välj en giltig startmånad."),
     endMonth: z.string().optional().or(z.literal("")),
     monthlyAmount: moneyField.refine(
@@ -394,25 +396,23 @@ export const annualSavingRateSchema = z
     }
   });
 
-export const deleteAnnualSavingRateSchema = z.object({
-  itemId: z.string().cuid(),
+export const deleteAnnualSavingRateSchema = reviewedAnnualItemSchema.extend({
   rateId: z.string().cuid(),
 });
 
-export const annualContributionSchema = z.object({
-  itemId: z.string().cuid(),
+export const annualContributionSchema = annualItemIdSchema.extend({
   amount: moneyField.refine(
     (value) => value > 0,
     "Beloppet måste vara större än 0.",
   ),
 });
 
-export const annualItemIdSchema = z.object({
-  itemId: z.string().cuid(),
+export const undoAnnualContributionSchema = annualItemIdSchema.extend({
+  entryId: z.string().cuid(),
 });
 
-export const settleAnnualBudgetItemSchema = z.object({
-  itemId: z.string().cuid(),
+export const settleAnnualBudgetItemSchema = reviewedAnnualItemSchema.extend({
+  dueMonth: z.string().refine(isMonthKey, "Kontrollera årskostnadens månad."),
   monthId: z.string().cuid(),
   amount: moneyField.refine(
     (value) => value > 0,
@@ -424,6 +424,7 @@ export const settleAnnualBudgetItemSchema = z.object({
 export const expenseSchema = z.object({
   monthId: z.string().cuid(),
   expenseId: z.string().cuid().optional().or(z.literal("")),
+  updatedAt: z.string().datetime().optional(),
   name: z.string().trim().min(1, "Namn krävs.").max(120, "Namnet är för långt."),
   amount: moneyField,
   category: z.string().trim().min(1, "Kategori krävs.").max(50, "Kategorin är för lång."),
@@ -431,9 +432,10 @@ export const expenseSchema = z.object({
   origin: z.nativeEnum(ExpenseOrigin).optional(),
   payerType: z.nativeEnum(PayerType),
   annualBudgetItemId: z.string().cuid().optional().or(z.literal("")),
-});
+}).refine((value) => !value.expenseId || value.updatedAt, "Öppna utgiften på nytt innan du sparar.");
 
 export const annualSavingExpenseOverrideSchema = z.object({
+  updatedAt: z.string().datetime(),
   monthId: z.string().cuid(),
   expenseId: z.string().cuid(),
   amount: moneyField.refine(
@@ -443,14 +445,23 @@ export const annualSavingExpenseOverrideSchema = z.object({
 });
 
 export const deleteExpenseSchema = z.object({
+  updatedAt: z.string().datetime(),
   expenseId: z.string().cuid(),
   monthId: z.string().cuid(),
 });
 
+const reviewedExpenseSchema = z.object({
+  name: z.string(),
+  amount: z.number().int().nonnegative(),
+  payerType: z.nativeEnum(PayerType),
+});
+
 export const toggleExpensePaidSchema = z.object({
+  expectedPaidAt: z.string().datetime().nullable(),
   expenseId: z.string().cuid(),
   monthId: z.string().cuid(),
   nextPaidState: z.enum(["paid", "unpaid"]),
+  expected: reviewedExpenseSchema,
   targetPayerType: z
     .enum([PayerType.FIRST_PERSON, PayerType.SECOND_PERSON])
     .optional(),
@@ -462,6 +473,7 @@ export const settleExpensesWithSwishSchema = z.object({
     .array(
       z.object({
         expenseId: z.string().cuid(),
+        expected: reviewedExpenseSchema,
         targetPayerType: z
           .enum([PayerType.FIRST_PERSON, PayerType.SECOND_PERSON])
           .optional(),
@@ -498,36 +510,57 @@ export const swishSearchSchema = z.object({
     .transform((value) => value.toUpperCase()),
 });
 
-const importExpenseSchema = z.object({
+const importDate = z.string().refine((value) => Number.isFinite(Date.parse(value)));
+
+// Optional extensions keep previously exported version 1 files readable.
+const importExpenseDetails = z.object({
+  backupKey: z.string().min(1).optional(),
+  swishId: z.string().nullable().optional(),
+  firstPersonSwishId: z.string().nullable().optional(),
+  secondPersonSwishId: z.string().nullable().optional(),
+  name: z.string(),
+  category: z.string(),
+  payerType: z.nativeEnum(PayerType),
+  firstPersonSharePercent: z.number().int().min(0).max(100).nullable().optional(),
+  dueDate: importDate.nullable(),
+  note: z.string().nullable(),
+  createdAt: importDate,
+  updatedAt: importDate,
+});
+
+const importExpenseSchema = importExpenseDetails.extend({
   recurringSourceExpenseId: z.string().cuid().nullable().optional(),
   annualBudgetItemBackupKey: z.string().nullable().optional(),
-  swishId: z.string().nullable().optional(),
-  name: z.string(),
   amount: z.number().int().nonnegative(),
-  category: z.string(),
   expenseType: z.nativeEnum(ExpenseType),
   origin: z.nativeEnum(ExpenseOrigin).optional(),
   planningType: z.nativeEnum(PlanningType),
-  payerType: z.nativeEnum(PayerType),
-  firstPersonSharePercent: z.number().int().min(0).max(100).nullable().optional(),
-  dueDate: z.string().nullable(),
   isPaid: z.boolean(),
-  paidAt: z.string().nullable(),
-  firstPersonPaidAt: z.string().nullable().optional(),
-  secondPersonPaidAt: z.string().nullable().optional(),
-  firstPersonSwishId: z.string().nullable().optional(),
-  secondPersonSwishId: z.string().nullable().optional(),
-  note: z.string().nullable(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
+  paidAt: importDate.nullable(),
+  firstPersonPaidAt: importDate.nullable().optional(),
+  secondPersonPaidAt: importDate.nullable().optional(),
+});
+
+const importLoanPaymentFields = {
+  isPaid: z.boolean(),
+  paidAt: importDate.nullable(),
+  firstPersonPaidAt: importDate.nullable(),
+  secondPersonPaidAt: importDate.nullable(),
+  expense: importExpenseDetails.nullable().optional(),
+};
+
+const importSavingEntry = z.object({
+  amount: z.number().int().positive(),
+  entryType: z.enum(["CONTRIBUTION", "WITHDRAWAL"]),
+  createdAt: importDate,
 });
 
 const importSnapshotSchema = z.object({
   slot: z.enum(["FIRST_PERSON", "SECOND_PERSON"]),
   incomeAmount: z.number().int().nonnegative(),
   carryOverAmount: z.number().int().nonnegative(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
+  createdAt: importDate,
+  updatedAt: importDate,
 });
 
 export const householdImportSchema = z.object({
@@ -558,6 +591,7 @@ export const householdImportSchema = z.object({
           cycleStartKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
           weekStartKey: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
           amount: z.number().int().nonnegative(),
+          createdAt: importDate.optional(),
         }),
       ),
     })
@@ -585,18 +619,16 @@ export const householdImportSchema = z.object({
             }),
           )
           .optional(),
-        entries: z.array(
-          z.object({
-            amount: z.number().int().positive(),
-            entryType: z.enum(["CONTRIBUTION", "WITHDRAWAL"]),
-            createdAt: z.string(),
-          }),
-        ),
+        entries: z.array(importSavingEntry),
+        linkedEntries: z.array(importSavingEntry.extend({
+          sourceExpenseBackupKey: z.string().min(1),
+        })).optional(),
       }),
     )
     .optional(),
   financingCases: z.array(z.object({
     backupKey: z.string(),
+    cashExpenseBackupKey: z.string().nullable().optional(),
     name: z.string(),
     purchasePrice: z.number().int().positive(),
     downPayment: z.number().int().nonnegative(),
@@ -634,22 +666,17 @@ export const householdImportSchema = z.object({
       interestAmount: z.number().int().nonnegative(),
       feeAmount: z.number().int().nonnegative(),
       totalAmount: z.number().int().nonnegative(),
-      isPaid: z.boolean(),
-      paidAt: z.string().nullable(),
-      firstPersonPaidAt: z.string().nullable(),
-      secondPersonPaidAt: z.string().nullable(),
+      ...importLoanPaymentFields,
     })),
     extraPayments: z.array(z.object({
       monthKey: z.string().refine(isMonthKey),
       amount: z.number().int().positive(),
-      isPaid: z.boolean(),
-      paidAt: z.string().nullable(),
-      firstPersonPaidAt: z.string().nullable(),
-      secondPersonPaidAt: z.string().nullable(),
+      ...importLoanPaymentFields,
     })),
   })).optional(),
   playground: z.array(z.object({
-    name: z.string().min(1).max(120),
+    // Older versions appended this suffix after validating the original name.
+    name: z.string().min(1).refine((value) => value.replace(/(?: – kopia)+$/u, "").length <= 120),
     referenceMonthKey: z.string().refine(isMonthKey),
     sourceMonthKey: z.string().refine(isMonthKey).nullable(),
     note: z.string().nullable(),
@@ -659,6 +686,7 @@ export const householdImportSchema = z.object({
       carryOverAmount: z.number().int().nonnegative(),
     })).max(2),
     expenses: z.array(z.object({
+      sourceExpenseBackupKey: z.string().nullable().optional(),
       name: z.string().min(1),
       amount: z.number().int().nonnegative(),
       category: z.string(),
@@ -667,7 +695,7 @@ export const householdImportSchema = z.object({
       planningType: z.nativeEnum(PlanningType),
       payerType: z.nativeEnum(PayerType),
       firstPersonSharePercent: z.number().int().min(0).max(100).nullable().optional(),
-      dueDate: z.string().nullable(),
+      dueDate: importDate.nullable(),
       isSystemGenerated: z.boolean(),
     })),
   })).optional(),
@@ -676,9 +704,13 @@ export const householdImportSchema = z.object({
       monthKey: z.string().refine(isMonthKey),
       note: z.string().nullable(),
       isLocked: z.boolean(),
-      createdAt: z.string(),
-      updatedAt: z.string(),
+      createdAt: importDate,
+      updatedAt: importDate,
       annualSavingOverrideBackupKeys: z.array(z.string()).optional(),
+      annualSavingOverrides: z.array(z.object({
+        annualBudgetItemBackupKey: z.string().min(1),
+        amount: z.number().int().nonnegative(),
+      })).optional(),
       snapshots: z.array(importSnapshotSchema).max(2),
       expenses: z.array(importExpenseSchema),
     }),

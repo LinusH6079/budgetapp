@@ -1,7 +1,12 @@
 "use server";
 
+import { ZodError } from "zod";
+
+import { backupInputError } from "@/lib/backup-input";
+import { safeAppPath } from "@/lib/app-path";
 import { createHouseholdSchema, joinHouseholdSchema } from "@/lib/validations";
 import { requireUser } from "@/lib/session";
+import { AccessError } from "@/server/services/access";
 import { importHouseholdDataForUser } from "@/server/services/import-export";
 import {
   createHouseholdForUser,
@@ -27,7 +32,7 @@ export async function createHouseholdAction(formData: FormData) {
     redirectWithMessage(
       "/app/household",
       "error",
-      error instanceof Error ? error.message : "Kunde inte skapa hushåll.",
+      error instanceof AccessError ? error.message : "Kunde inte skapa hushåll.",
     );
   }
 
@@ -44,12 +49,12 @@ export async function createInviteAction() {
     redirectWithMessage(
       "/app/household",
       "error",
-      error instanceof Error ? error.message : "Kunde inte skapa invite-kod.",
+      error instanceof AccessError ? error.message : "Kunde inte skapa inbjudningskod.",
     );
   }
 
   revalidateBudgetPaths("/app/household");
-  redirectWithMessage("/app/household", "notice", "Ny invite-kod skapades.");
+  redirectWithMessage("/app/household", "notice", "Ny inbjudningskod skapades.");
 }
 
 export async function joinHouseholdAction(formData: FormData) {
@@ -59,7 +64,7 @@ export async function joinHouseholdAction(formData: FormData) {
   });
 
   if (!parsed.success) {
-    redirectWithMessage("/app/household", "error", parsed.error.issues[0]?.message ?? "Ogiltig invite-kod.");
+    redirectWithMessage("/app/household", "error", parsed.error.issues[0]?.message ?? "Ogiltig inbjudningskod.");
   }
 
   try {
@@ -68,7 +73,7 @@ export async function joinHouseholdAction(formData: FormData) {
     redirectWithMessage(
       "/app/household",
       "error",
-      error instanceof Error ? error.message : "Kunde inte gå med i hushållet.",
+      error instanceof AccessError ? error.message : "Kunde inte gå med i hushållet.",
     );
   }
 
@@ -78,27 +83,35 @@ export async function joinHouseholdAction(formData: FormData) {
 
 export async function importHouseholdAction(formData: FormData) {
   const user = await requireUser();
-  const returnTo = String(formData.get("returnTo") || "/app/household");
-  const jsonText = String(formData.get("jsonText") || "");
-  const file = formData.get("jsonFile");
-
-  let rawJson = jsonText.trim();
-
-  if (!rawJson && file instanceof File) {
-    rawJson = await file.text();
+  const returnTo = safeAppPath(String(formData.get("returnTo") ?? ""), "/app/household");
+  if (formData.get("confirmImport") !== "yes") {
+    redirectWithMessage(returnTo, "error", "Bekräfta att du vill ersätta hushållets data.");
   }
-
-  if (!rawJson) {
-    redirectWithMessage(returnTo, "error", "Lägg till JSON-text eller välj en JSON-fil.");
+  const expectedHouseholdId = formData.get("expectedHouseholdId");
+  if (typeof expectedHouseholdId !== "string" || !expectedHouseholdId) {
+    redirectWithMessage(returnTo, "error", "Ladda om sidan och kontrollera hushållet innan du importerar.");
   }
 
   try {
-    await importHouseholdDataForUser(user.id, rawJson);
+    const jsonText = String(formData.get("jsonText") ?? "").trim();
+    const file = formData.get("jsonFile");
+    const problem = backupInputError(jsonText, file instanceof File ? file.size : 0);
+    if (problem) throw new AccessError(problem);
+    const rawJson = jsonText || (file instanceof File ? (await file.text()).trim() : "");
+    if (!rawJson) {
+      throw new AccessError("Lägg till JSON-text eller välj en JSON-fil.");
+    }
+
+    await importHouseholdDataForUser(user.id, expectedHouseholdId, rawJson);
   } catch (error) {
+    // Neither input fragments nor internal database errors belong in redirect URLs.
+    if (error instanceof SyntaxError || error instanceof ZodError) {
+      redirectWithMessage(returnTo, "error", "Kontrollera att filen är en giltig JSON-backup från Budgetkompis.");
+    }
     redirectWithMessage(
       returnTo,
       "error",
-      error instanceof Error ? error.message : "Importen misslyckades.",
+      error instanceof AccessError ? error.message : "Importen misslyckades. Försök igen.",
     );
   }
 

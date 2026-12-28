@@ -24,11 +24,14 @@ export function nextLoanMonthKey(monthKey: string) {
   return `${nextYear}-${String(nextMonth).padStart(2, "0")}`;
 }
 
-function effectiveRate(rates: LoanRateInput[], monthKey: string) {
-  return [...rates]
-    .filter((rate) => rate.startMonth <= monthKey)
-    .sort((left, right) => right.startMonth.localeCompare(left.startMonth))[0]
-    ?.annualInterestBps ?? 0;
+export function effectiveRate(rates: LoanRateInput[], monthKey: string) {
+  let current: LoanRateInput | undefined;
+  for (const rate of rates) {
+    if (rate.startMonth <= monthKey && (!current || rate.startMonth > current.startMonth)) {
+      current = rate;
+    }
+  }
+  return current?.annualInterestBps ?? 0;
 }
 
 function annuityPrincipalAndInterest(

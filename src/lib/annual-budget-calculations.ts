@@ -17,6 +17,8 @@ export type AnnualBudgetItemInput = {
   savingRates?: AnnualSavingRateInput[];
   excludedMonthKeys?: string[];
   monthlyOverrides?: AnnualSavingOverrideInput[];
+  /** Outstanding amount on this month's synchronized saving plan, if available. */
+  plannedThisMonth?: number;
 };
 
 export type AnnualSavingOverrideInput = {
@@ -52,14 +54,8 @@ export function expenseAnnualContributionAmount(input: {
     return input.isPaid ? input.amount : 0;
   }
 
-  // Legacy shared expenses only stored the aggregate paid state.
-  if (
-    input.isPaid &&
-    !input.firstPersonPaidAt &&
-    !input.secondPersonPaidAt
-  ) {
-    return input.amount;
-  }
+  // A legacy payment can have one or both dates missing.
+  if (input.isPaid) return input.amount;
 
   const firstShare = Math.min(
     100,
@@ -358,6 +354,7 @@ export function calculateAnnualBudgetItem(
     };
   });
   const recommendedMonthlyAmount =
+    item.plannedThisMonth ??
     combinedSchedule.find((month) => month.monthKey === currentMonthKey)
       ?.amount ??
     (item.savingMode === "CUSTOM_SCHEDULE" && currentMonthKey > item.dueMonth

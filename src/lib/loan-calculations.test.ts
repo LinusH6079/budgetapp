@@ -3,9 +3,22 @@ import { describe, expect, it } from "vitest";
 import {
   buildLoanSchedule,
   calculateFinancingComparison,
+  effectiveRate,
 } from "@/lib/loan-calculations";
 
 describe("loan calculations", () => {
+  it("uses the last effective rate even when a future change was saved first", () => {
+    const rates = [
+      { startMonth: "2027-04", annualInterestBps: 475 },
+      { startMonth: "2026-12", annualInterestBps: 365 },
+      { startMonth: "2027-02", annualInterestBps: 410 },
+    ];
+    expect(effectiveRate(rates, "2026-11")).toBe(0);
+    expect(effectiveRate(rates, "2027-01")).toBe(365);
+    expect(effectiveRate(rates, "2027-02")).toBe(410);
+    expect(effectiveRate(rates, "2027-05")).toBe(475);
+  });
+
   it("amortizes a zero-interest annuity exactly", () => {
     const schedule = buildLoanSchedule({
       principal: 120_000,

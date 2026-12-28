@@ -1,67 +1,82 @@
-import Link from "next/link";
+"use client";
 
+import Link from "next/link";
+import { useActionState, useEffect, useRef, useState } from "react";
+
+import { Brand } from "@/components/brand";
 import { FormStatusButton } from "@/components/form-status-button";
+import { IdentityFields, PasswordField } from "@/components/auth-fields";
+import type { AuthFormState } from "@/server/actions/auth-actions";
 
 type AuthFormProps = {
   mode: "login" | "register";
-  action: (formData: FormData) => Promise<void>;
+  action: (state: AuthFormState, formData: FormData) => Promise<AuthFormState>;
   inviteCode?: string;
   error?: string;
 };
 
-export function AuthForm({ mode, action, inviteCode, error }: AuthFormProps) {
+export function AuthForm({ mode, action, inviteCode, error: initialError }: AuthFormProps) {
+  const [state, submit] = useActionState(action, { inviteCode, error: initialError });
+  const { error, inviteCode: invite = "" } = state;
+  const [draftCode, setDraftCode] = useState(invite);
+  const alert = useRef<HTMLDivElement>(null);
   const isRegister = mode === "register";
+  const linkCode = isRegister ? draftCode.trim().toUpperCase() : invite;
+  const query = linkCode ? "?invite=" + encodeURIComponent(linkCode) : "";
+
+  // A phone can still be scrolled to the submit button after a failed attempt.
+  // Focus the result even when a second attempt returns the same message.
+  useEffect(() => {
+    if (state.error) alert.current?.focus();
+  }, [state]);
 
   return (
-    <div className="app-panel w-full max-w-md overflow-hidden px-6 py-8">
-      <div className="mb-8">
-        <p className="text-xs uppercase tracking-[0.32em] text-[var(--color-muted)]">Budgetkompis</p>
-        <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em]">
+    <div className="app-panel w-full max-w-md px-5 py-6 sm:p-8">
+      <div className="mb-6">
+        <Brand />
+        <h1 className="mt-7 text-3xl font-semibold tracking-[-0.04em]">
           {isRegister ? "Skapa konto" : "Logga in"}
         </h1>
         <p className="muted mt-2">
           {isRegister
-            ? "Bygg ett delat månadsflöde för exakt två personer."
-            : "Fortsätt till hushållets gemensamma budget."}
+            ? "Planera vardagsutgifter och sparmål tillsammans. Ett hushåll har plats för två."
+            : invite
+              ? "Logga in för att bekräfta inbjudan till hushållet."
+              : "Fortsätt till hushållets gemensamma budget."}
         </p>
       </div>
 
       {error ? (
-        <div className="mb-5 rounded-3xl border border-[var(--color-danger)]/20 bg-[var(--color-danger-soft)] px-4 py-3 text-sm text-[var(--color-danger)]">
+        <div ref={alert} tabIndex={-1} role="alert" className="mb-5 rounded-xl border border-[var(--color-danger)]/20 bg-[var(--color-danger-soft)] px-4 py-3 text-sm text-[var(--color-danger)]">
           {error}
         </div>
       ) : null}
 
-      <form action={action} className="space-y-4">
-        {isRegister ? (
-          <label className="block">
-            <span className="mb-2 block text-sm font-medium">Namn</span>
-            <input name="name" placeholder="Linus" required />
-          </label>
-        ) : null}
-
-        <label className="block">
-          <span className="mb-2 block text-sm font-medium">E-post</span>
-          <input name="email" type="email" placeholder="du@exempel.se" required />
-        </label>
-
-        <label className="block">
-          <span className="mb-2 block text-sm font-medium">Lösenord</span>
-          <input name="password" type="password" placeholder="Minst 8 tecken" required />
-        </label>
+      <form action={submit} className="space-y-4">
+        <IdentityFields key={mode} isRegister={isRegister} />
+        <PasswordField key={error} isRegister={isRegister} />
 
         {isRegister ? (
           <label className="block">
-            <span className="mb-2 block text-sm font-medium">Invite-kod</span>
+            <span className="mb-2 block text-sm font-medium">Inbjudningskod <span className="text-[var(--color-muted)]">(valfritt)</span></span>
             <input
+              key={invite}
               name="inviteCode"
-              placeholder="Valfritt om du redan fått en kod"
-              defaultValue={inviteCode}
+              placeholder="Om du har fått en kod"
+              maxLength={32}
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              defaultValue={invite}
+              onChange={(event) => setDraftCode(event.target.value)}
             />
+            <span className="mt-1.5 block text-[13px] text-[var(--color-muted)]">
+              Med en kod går du direkt med i det befintliga hushållet.
+            </span>
           </label>
         ) : null}
 
-        {!isRegister ? <input type="hidden" name="returnTo" value="/app" /> : null}
+        {!isRegister ? <input type="hidden" name="returnTo" value={invite ? "/app/household" + query : "/app"} /> : null}
 
         <FormStatusButton
           className="action-primary w-full"
@@ -71,11 +86,12 @@ export function AuthForm({ mode, action, inviteCode, error }: AuthFormProps) {
         </FormStatusButton>
       </form>
 
-      <p className="muted mt-5">
+      <p className="muted mt-5 text-center">
         {isRegister ? "Har du redan konto?" : "Saknar du konto?"}{" "}
         <Link
-          href={isRegister ? "/login" : `/register${inviteCode ? `?invite=${inviteCode}` : ""}`}
-          className="font-semibold text-[var(--color-accent)]"
+          href={(isRegister ? "/login" : "/register") + query}
+          prefetch={false}
+          className="font-semibold text-[var(--color-mint)] underline-offset-4 hover:underline"
         >
           {isRegister ? "Logga in" : "Registrera dig"}
         </Link>

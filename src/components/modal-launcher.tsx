@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 
@@ -10,96 +10,110 @@ type ModalLauncherProps = {
   title: string;
   description?: string;
   trigger: ReactNode;
+  triggerLabel?: string;
   triggerClassName?: string;
   dialogClassName?: string;
   children: ReactNode;
+  initiallyOpen?: boolean;
+  disabled?: boolean;
+  onDismiss?: () => void;
 };
 
+type ModalProps = Pick<ModalLauncherProps, "title" | "description" | "dialogClassName" | "children"> & {
+  onClose: () => void;
+};
+
+// Mount only the active dialog. Closed row actions need no navigation listeners.
+function Modal({ title, description, dialogClassName, children, onClose }: ModalProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+  const route = usePathname() + "?" + useSearchParams().toString();
+  const openedAt = useRef(route);
+
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  useEffect(() => {
+    if (openedAt.current !== route) ref.current?.close();
+  }, [route]);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
+      className={cn("app-dialog w-full max-w-lg", dialogClassName)}
+      onKeyDown={(event) => {
+        if (event.key !== "Tab" || event.defaultPrevented) return;
+        // Native dialog makes the page inert, but at either end Chrome may
+        // move focus into the browser chrome. Wrap within the visible controls.
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          "button, input, textarea, select, a[href], summary, [tabindex]",
+        )).filter((node) => node.tabIndex >= 0 && !node.matches(":disabled") && node.getClientRects().length);
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (!first || !last) return;
+        const edge = event.shiftKey ? first : last;
+        if (document.activeElement === edge) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}
+      onClose={(event) => {
+        if (!event.currentTarget.open) onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) ref.current?.close();
+      }}
+    >
+      <div className="app-panel flex max-h-[inherit] flex-col overflow-hidden">
+        <header className="flex max-h-[35dvh] shrink-0 items-start overflow-y-auto justify-between gap-4 border-b border-[var(--color-line)] p-4 sm:px-5">
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold tracking-[-0.03em]" id={titleId}>{title}</h2>
+            {description ? <p className="muted mt-1" id={descriptionId}>{description}</p> : null}
+          </div>
+          <button type="button" onClick={() => ref.current?.close()} className="icon-action-button" aria-label="Stäng">
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </header>
+        <div className="dialog-content min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">{children}</div>
+      </div>
+    </dialog>
+  );
+}
+
 export function ModalLauncher({
-  title,
-  description,
   trigger,
+  triggerLabel,
   triggerClassName,
-  dialogClassName,
-  children,
+  initiallyOpen = false,
+  disabled,
+  onDismiss,
+  ...modal
 }: ModalLauncherProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setIsOpen(false);
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      setIsOpen(false);
-    });
-
-    return () => window.cancelAnimationFrame(frame);
-  }, [pathname, searchParams]);
+  const [isOpen, setIsOpen] = useState(initiallyOpen);
 
   return (
     <>
       <button
         type="button"
+        aria-haspopup="dialog"
+        disabled={disabled}
+        aria-label={triggerLabel ?? modal.title}
         onClick={() => setIsOpen(true)}
         className={cn("touch-manipulation", triggerClassName)}
       >
         {trigger}
       </button>
-
       {isOpen ? (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(0,0,0,0.62)] p-3 sm:items-center sm:p-6">
-          <button type="button" aria-label="Stäng" className="absolute inset-0" onClick={() => setIsOpen(false)} />
-
-          <div
-            className={cn(
-              "app-panel relative z-10 w-full max-w-lg overflow-hidden rounded-[24px] px-4 py-4 shadow-[0_20px_60px_rgba(0,0,0,0.35)] sm:px-5",
-              dialogClassName,
-            )}
-            role="dialog"
-            aria-modal="true"
-            aria-label={title}
-          >
-            <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-white/10 sm:hidden" />
-
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-semibold tracking-[-0.03em]">{title}</h3>
-                {description ? <p className="muted mt-1">{description}</p> : null}
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--color-line)] bg-[var(--color-elevated)] text-[var(--color-ink)]"
-                aria-label="Stäng"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 max-h-[72vh] overflow-y-auto pr-1">{children}</div>
-          </div>
-        </div>
+        <Modal {...modal} onClose={() => {
+          setIsOpen(false);
+          onDismiss?.();
+        }} />
       ) : null}
     </>
   );

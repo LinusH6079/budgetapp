@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 
+import type { ReviewedExpense } from "@/lib/expense-list";
+import { safeAppPath } from "@/lib/app-path";
 import {
   annualSavingExpenseOverrideSchema,
   deleteExpenseSchema,
@@ -10,6 +12,7 @@ import {
   toggleExpensePaidSchema,
 } from "@/lib/validations";
 import { requireUser } from "@/lib/session";
+import { actionError } from "@/server/services/access";
 import {
   deleteExpenseForUser,
   settleExpensesWithSwishForUser,
@@ -24,6 +27,7 @@ export async function saveExpenseAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app");
   const parsed = expenseSchema.safeParse({
+    updatedAt: formData.get("updatedAt") ?? undefined,
     monthId: formData.get("monthId"),
     expenseId: formData.get("expenseId"),
     name: formData.get("name"),
@@ -40,6 +44,7 @@ export async function saveExpenseAction(formData: FormData) {
 
   try {
     await upsertExpenseForUser({
+      expectedUpdatedAt: parsed.data.updatedAt,
       actorUserId: user.id,
       monthId: parsed.data.monthId,
       expenseId: parsed.data.expenseId || null,
@@ -54,7 +59,7 @@ export async function saveExpenseAction(formData: FormData) {
     redirectWithMessage(
       returnTo,
       "error",
-      error instanceof Error ? error.message : "Kunde inte spara utgiften.",
+      actionError(error, "Kunde inte spara utgiften."),
     );
   }
 
@@ -66,6 +71,7 @@ export async function updateAnnualSavingExpenseAmountAction(formData: FormData) 
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app");
   const parsed = annualSavingExpenseOverrideSchema.safeParse({
+    updatedAt: formData.get("updatedAt"),
     monthId: formData.get("monthId"),
     expenseId: formData.get("expenseId"),
     amount: formData.get("amount"),
@@ -81,6 +87,7 @@ export async function updateAnnualSavingExpenseAmountAction(formData: FormData) 
 
   try {
     await updateAnnualSavingExpenseAmountForUser({
+      expectedUpdatedAt: parsed.data.updatedAt,
       actorUserId: user.id,
       monthId: parsed.data.monthId,
       expenseId: parsed.data.expenseId,
@@ -90,7 +97,7 @@ export async function updateAnnualSavingExpenseAmountAction(formData: FormData) 
     redirectWithMessage(
       returnTo,
       "error",
-      error instanceof Error ? error.message : "Kunde inte justera sparbeloppet.",
+      actionError(error, "Kunde inte justera sparbeloppet."),
     );
   }
 
@@ -106,6 +113,7 @@ export async function deleteExpenseAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app");
   const parsed = deleteExpenseSchema.safeParse({
+    updatedAt: formData.get("updatedAt"),
     expenseId: formData.get("expenseId"),
     monthId: formData.get("monthId"),
   });
@@ -116,6 +124,7 @@ export async function deleteExpenseAction(formData: FormData) {
 
   try {
     await deleteExpenseForUser({
+      expectedUpdatedAt: parsed.data.updatedAt,
       actorUserId: user.id,
       monthId: parsed.data.monthId,
       expenseId: parsed.data.expenseId,
@@ -124,7 +133,7 @@ export async function deleteExpenseAction(formData: FormData) {
     redirectWithMessage(
       returnTo,
       "error",
-      error instanceof Error ? error.message : "Kunde inte ta bort utgiften.",
+      actionError(error, "Kunde inte ta bort utgiften."),
     );
   }
 
@@ -132,48 +141,12 @@ export async function deleteExpenseAction(formData: FormData) {
   redirectWithMessage(returnTo, "notice", "Utgiften togs bort.");
 }
 
-export async function toggleExpensePaidAction(formData: FormData) {
-  const user = await requireUser();
-  const returnTo = String(formData.get("returnTo") || "/app");
-  const parsed = toggleExpensePaidSchema.safeParse({
-    expenseId: formData.get("expenseId"),
-    monthId: formData.get("monthId"),
-    nextPaidState: formData.get("nextPaidState"),
-    targetPayerType: formData.get("targetPayerType") || undefined,
-  });
-
-  if (!parsed.success) {
-    redirectWithMessage(returnTo, "error", "Kunde inte ändra betalstatus.");
-  }
-
-  try {
-    await setExpensePaidStateForUser({
-      actorUserId: user.id,
-      monthId: parsed.data.monthId,
-      expenseId: parsed.data.expenseId,
-      nextPaidState: parsed.data.nextPaidState,
-      targetPayerType: parsed.data.targetPayerType,
-    });
-  } catch (error) {
-    redirectWithMessage(
-      returnTo,
-      "error",
-      error instanceof Error ? error.message : "Kunde inte ändra betalstatus.",
-    );
-  }
-
-  revalidateBudgetPaths(returnTo);
-  redirectWithMessage(
-    returnTo,
-    "notice",
-    parsed.data.nextPaidState === "paid" ? "Utgiften markerades som betald." : "Utgiften markerades som obetald.",
-  );
-}
-
 export async function toggleExpensePaidOptimisticAction(input: {
+  expectedPaidAt: string | null;
   expenseId: string;
   monthId: string;
   nextPaidState: "paid" | "unpaid";
+  expected: ReviewedExpense;
   targetPayerType?: "FIRST_PERSON" | "SECOND_PERSON";
   returnTo?: string;
 }) {
@@ -188,17 +161,19 @@ export async function toggleExpensePaidOptimisticAction(input: {
   }
 
   try {
-    const expense = await setExpensePaidStateForUser({
+    const { expense, changed } = await setExpensePaidStateForUser({
+      expectedPaidAt: parsed.data.expectedPaidAt,
       actorUserId: user.id,
       monthId: parsed.data.monthId,
       expenseId: parsed.data.expenseId,
       nextPaidState: parsed.data.nextPaidState,
+      expected: parsed.data.expected,
       targetPayerType: parsed.data.targetPayerType,
     });
 
     revalidatePath("/app");
     if (input.returnTo) {
-      revalidatePath(new URL(input.returnTo, "http://localhost").pathname);
+      revalidatePath(new URL(safeAppPath(input.returnTo), "http://localhost").pathname);
     }
     if (expense.annualBudgetItemId) {
       revalidatePath("/app/annual");
@@ -206,7 +181,9 @@ export async function toggleExpensePaidOptimisticAction(input: {
 
     return {
       ok: true as const,
+      changed,
       isPaid: expense.isPaid,
+      swishId: expense.swishId,
       paidAt: expense.paidAt ? expense.paidAt.toISOString() : null,
       firstPersonPaidAt: expense.firstPersonPaidAt?.toISOString() ?? null,
       secondPersonPaidAt: expense.secondPersonPaidAt?.toISOString() ?? null,
@@ -214,7 +191,7 @@ export async function toggleExpensePaidOptimisticAction(input: {
   } catch (error) {
     return {
       ok: false as const,
-      message: error instanceof Error ? error.message : "Kunde inte ändra betalstatus.",
+      message: actionError(error, "Kunde inte ändra betalstatus."),
     };
   }
 }
@@ -223,6 +200,7 @@ export async function settleExpensesWithSwishAction(input: {
   monthId: string;
   selections: Array<{
     expenseId: string;
+    expected: ReviewedExpense;
     targetPayerType?: "FIRST_PERSON" | "SECOND_PERSON";
   }>;
   swishId: string;
@@ -258,7 +236,7 @@ export async function settleExpensesWithSwishAction(input: {
   } catch (error) {
     return {
       ok: false as const,
-      message: error instanceof Error ? error.message : "Kunde inte markera utgifterna.",
+      message: actionError(error, "Kunde inte markera utgifterna."),
     };
   }
 }

@@ -21,6 +21,36 @@ describe("budget calculations", () => {
     },
   ];
 
+  it("counts a fully paid legacy bill even if only one share has a timestamp", () => {
+    const summary = buildMonthSummary({
+      monthKey: "2027-01", orderedMembers, snapshots: [],
+      expenses: [{
+        id: "shared", amount: 10_001, category: "Boende", planningType: "PLANNED",
+        payerType: "SHARED", firstPersonSharePercent: 70, isPaid: true, dueDate: null,
+        firstPersonPaidAt: new Date("2027-01-03T08:30:00Z"), secondPersonPaidAt: null,
+      }],
+    });
+    expect(summary.unpaidCount).toBe(0);
+    expect(summary.totalPaidExpenses).toBe(10_001);
+    expect(summary.perPerson.map((person) => person.remainingActual)).toEqual([-7_000, -3_001]);
+  });
+
+  it("keeps all customer category names and includes every öre in their totals", () => {
+    const categories = ["constructor", "toString", "__proto__", "toString", "Boende"];
+    const summary = buildMonthSummary({
+      monthKey: "2027-01", orderedMembers, snapshots: [],
+      expenses: categories.map((category, i) => ({
+        id: String(i), amount: i + 1, category, planningType: "PLANNED",
+        payerType: "FIRST_PERSON", isPaid: false, dueDate: null,
+      })),
+    });
+    expect(summary.categories).toEqual([
+      { category: "toString", amount: 6 }, { category: "Boende", amount: 5 },
+      { category: "__proto__", amount: 3 }, { category: "constructor", amount: 1 },
+    ]);
+    expect(summary.totalExpenses).toBe(15);
+  });
+
   it("räknar totalsummor och hushållets oförklarade förbrukning", () => {
     const summary = buildMonthSummary({
       monthKey: "2026-04",

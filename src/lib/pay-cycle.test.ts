@@ -4,10 +4,18 @@ import {
   adjustedPayday,
   calendarDateKey,
   getBudgetMonthKeyForPayCycle,
+  getIsoWeekNumber,
   getPayCycle,
 } from "@/lib/pay-cycle";
 
 describe("pay cycle", () => {
+  it.each([
+    ["2026-12-27", 52], ["2026-12-28", 53], ["2027-01-03", 53],
+    ["2027-01-04", 1], ["2029-12-31", 1],
+  ])("använder rätt ISO-vecka även kring årsskiftet för %s", (key, week) => {
+    expect(getIsoWeekNumber(key)).toBe(week);
+  });
+
   it("flyttar lördag och söndag till fredag", () => {
     expect(calendarDateKey(adjustedPayday(2026, 7))).toBe("2026-07-24");
     expect(calendarDateKey(adjustedPayday(2027, 4))).toBe("2027-04-23");

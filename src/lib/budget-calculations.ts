@@ -1,4 +1,4 @@
-import { PayerType, PlanningType } from "@prisma/client";
+import type { PayerType, PlanningType } from "@prisma/client";
 
 export type BudgetExpenseLike = {
   id: string;
@@ -68,7 +68,7 @@ export type PersonSummary = {
 };
 
 function amountForPerson(expense: BudgetExpenseLike, slot: PersonSlot) {
-  if (expense.payerType === PayerType.SHARED) {
+  if (expense.payerType === "SHARED") {
     return expensePartAmount(
       expense.amount,
       slot,
@@ -76,7 +76,7 @@ function amountForPerson(expense: BudgetExpenseLike, slot: PersonSlot) {
     );
   }
 
-  if (expense.payerType === PayerType.FIRST_PERSON) {
+  if (expense.payerType === "FIRST_PERSON") {
     return slot === "FIRST_PERSON" ? expense.amount : 0;
   }
 
@@ -84,10 +84,9 @@ function amountForPerson(expense: BudgetExpenseLike, slot: PersonSlot) {
 }
 
 function isPaidForPerson(expense: BudgetExpenseLike, slot: PersonSlot) {
-  if (expense.payerType === PayerType.SHARED) {
-    if (expense.isPaid && !expense.firstPersonPaidAt && !expense.secondPersonPaidAt) {
-      return true;
-    }
+  if (expense.payerType === "SHARED") {
+    // Older rows can have only one (or neither) of the per-share dates.
+    if (expense.isPaid) return true;
 
     return slot === "FIRST_PERSON"
       ? expense.firstPersonPaidAt !== null && expense.firstPersonPaidAt !== undefined
@@ -98,7 +97,7 @@ function isPaidForPerson(expense: BudgetExpenseLike, slot: PersonSlot) {
 }
 
 function paidAmount(expense: BudgetExpenseLike) {
-  if (expense.payerType !== PayerType.SHARED) {
+  if (expense.payerType !== "SHARED") {
     return expense.isPaid ? expense.amount : 0;
   }
 
@@ -125,13 +124,13 @@ export function totalAvailable(input: BudgetComputationInput) {
 
 export function plannedExpensesTotal(input: BudgetComputationInput) {
   return input.expenses.reduce((sum, expense) => {
-    return expense.planningType === PlanningType.PLANNED ? sum + expense.amount : sum;
+    return expense.planningType === "PLANNED" ? sum + expense.amount : sum;
   }, 0);
 }
 
 export function unplannedExpensesTotal(input: BudgetComputationInput) {
   return input.expenses.reduce((sum, expense) => {
-    return expense.planningType === PlanningType.UNPLANNED ? sum + expense.amount : sum;
+    return expense.planningType === "UNPLANNED" ? sum + expense.amount : sum;
   }, 0);
 }
 
@@ -163,7 +162,7 @@ export function overdueExpensesCount(input: BudgetComputationInput) {
   }).length;
 }
 
-export function unexplainedDifferenceFromPreviousMonth(input: BudgetComputationInput) {
+export function unexplainedDifferenceFromPreviousMonth(input: BudgetComputationInput, actual?: number) {
   if (!input.nextMonthSnapshots || input.nextMonthSnapshots.length === 0) {
     return null;
   }
@@ -173,7 +172,7 @@ export function unexplainedDifferenceFromPreviousMonth(input: BudgetComputationI
     0,
   );
 
-  return remainingActual(input) - nextCarryOver;
+  return (actual ?? remainingActual(input)) - nextCarryOver;
 }
 
 export function perPersonTotals(input: BudgetComputationInput): PersonSummary[] {
@@ -183,7 +182,7 @@ export function perPersonTotals(input: BudgetComputationInput): PersonSummary[] 
     const income = snapshot?.incomeAmount ?? 0;
     const carryOver = snapshot?.carryOverAmount ?? 0;
     const plannedExpenses = input.expenses.reduce((sum, expense) => {
-      if (expense.planningType !== PlanningType.PLANNED) {
+      if (expense.planningType !== "PLANNED") {
         return sum;
       }
 
@@ -221,30 +220,36 @@ export function perPersonTotals(input: BudgetComputationInput): PersonSummary[] 
 }
 
 export function categoryTotals(input: BudgetComputationInput) {
-  return Object.entries(
-    input.expenses.reduce<Record<string, number>>((acc, expense) => {
-      acc[expense.category] = (acc[expense.category] ?? 0) + expense.amount;
-      return acc;
-    }, {}),
-  )
-    .map(([category, amount]) => ({ category, amount }))
+  const amounts = new Map<string, number>();
+  for (const { category, amount } of input.expenses) {
+    amounts.set(category, (amounts.get(category) ?? 0) + amount);
+  }
+  return Array.from(amounts, ([category, amount]) => ({ category, amount }))
     .sort((a, b) => b.amount - a.amount);
 }
 
 export function buildMonthSummary(input: BudgetComputationInput) {
+  const income = totalIncome(input);
+  const carryOver = totalCarryOver(input);
+  const available = income + carryOver;
+  const planned = plannedExpensesTotal(input);
+  const unplanned = unplannedExpensesTotal(input);
+  const expenses = planned + unplanned;
+  const paid = paidExpensesTotal(input);
+  const actual = available - paid;
   return {
-    totalIncome: totalIncome(input),
-    totalCarryOver: totalCarryOver(input),
-    totalAvailable: totalAvailable(input),
-    totalPlannedExpenses: plannedExpensesTotal(input),
-    totalUnplannedExpenses: unplannedExpensesTotal(input),
-    totalExpenses: expensesTotal(input),
-    totalPaidExpenses: paidExpensesTotal(input),
-    totalUnpaidExpenses: unpaidExpensesTotal(input),
-    remainingPlanned: remainingPlanned(input),
-    remainingActual: remainingActual(input),
+    totalIncome: income,
+    totalCarryOver: carryOver,
+    totalAvailable: available,
+    totalPlannedExpenses: planned,
+    totalUnplannedExpenses: unplanned,
+    totalExpenses: expenses,
+    totalPaidExpenses: paid,
+    totalUnpaidExpenses: expenses - paid,
+    remainingPlanned: available - planned,
+    remainingActual: actual,
     overdueExpensesCount: overdueExpensesCount(input),
-    unexplainedDifferenceFromPreviousMonth: unexplainedDifferenceFromPreviousMonth(input),
+    unexplainedDifferenceFromPreviousMonth: unexplainedDifferenceFromPreviousMonth(input, actual),
     perPerson: perPersonTotals(input),
     categories: categoryTotals(input),
     unpaidCount: input.expenses.filter((expense) => !expense.isPaid).length,

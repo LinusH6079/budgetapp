@@ -12,10 +12,11 @@ import {
 import {
   buildLoanSchedule,
   calculateFinancingComparison,
+  type LoanScheduleRow,
   nextLoanMonthKey,
 } from "@/lib/loan-calculations";
 import { db } from "@/lib/db";
-import { assertMonthEditable } from "@/server/services/access";
+import { BudgetError, assertMonthEditable } from "@/server/services/access";
 import { getHouseholdForUser } from "@/server/services/households";
 import { syncLoanExpenses } from "@/server/services/loan-payment-sync";
 
@@ -32,32 +33,154 @@ type LoanSetupInput = {
   initialCashAmount?: number;
 };
 
-async function requireLoanAccess(actorUserId: string, loanId: string) {
-  const loan = await db.loan.findFirst({
+const loanPlanDetails = {
+  ratePeriods: {
+    orderBy: { startMonth: "asc" },
+    select: { startMonth: true, annualInterestBps: true },
+  },
+  installments: {
+    orderBy: { sequence: "asc" },
+    include: {
+      expense: {
+        select: {
+          isPaid: true,
+          firstPersonPaidAt: true,
+          secondPersonPaidAt: true,
+          budgetMonth: { select: { isLocked: true } },
+        },
+      },
+    },
+  },
+  extraPayments: {
+    select: {
+      monthKey: true, amount: true,
+      expense: { select: { isPaid: true, firstPersonPaidAt: true, secondPersonPaidAt: true } },
+    },
+  },
+} satisfies Prisma.LoanInclude;
+
+type LoanPlan = Prisma.LoanGetPayload<{ include: typeof loanPlanDetails }>;
+type Installment = LoanPlan["installments"][number];
+
+async function requireLoanAccess(tx: Prisma.TransactionClient, actorUserId: string, loanId: string) {
+  const loan = await tx.loan.findFirst({
     where: {
       id: loanId,
       household: { members: { some: { userId: actorUserId } } },
     },
-    include: {
-      household: { include: { members: true } },
-      ratePeriods: { orderBy: { startMonth: "asc" } },
-      installments: {
-        orderBy: { sequence: "asc" },
-        include: {
-          expense: { include: { budgetMonth: true } },
-        },
-      },
-      extraPayments: { include: { expense: true } },
-    },
+    include: loanPlanDetails,
   });
 
-  if (!loan) throw new Error("Lånet hittades inte.");
+  if (!loan) throw new BudgetError("Lånet hittades inte.");
   return loan;
+}
+
+async function assertInstallmentsEditable(
+  tx: Prisma.TransactionClient,
+  loan: LoanPlan,
+  rows: Installment[],
+) {
+  const protectedPayment = rows.some(({ expense }) => expense && (
+    expense.isPaid || expense.firstPersonPaidAt || expense.secondPersonPaidAt ||
+    expense.budgetMonth.isLocked
+  ));
+  if (protectedPayment) {
+    throw new BudgetError("Betalda, delbetalda eller låsta månader hindrar omräkningen.");
+  }
+  // An installment can predate an open budget month. Sync also deliberately
+  // leaves it unlinked if the household has already locked that month.
+  const unlinked = rows.filter((row) => !row.expenseId).map((row) => row.monthKey);
+  if (unlinked.length && await tx.budgetMonth.findFirst({
+    where: { householdId: loan.householdId, isLocked: true, monthKey: { in: unlinked } },
+    select: { id: true },
+  })) {
+    throw new BudgetError("En låst månad hindrar omräkningen.");
+  }
+}
+
+function paidExtrasByMonth(loan: LoanPlan) {
+  const amounts: Record<string, number> = {};
+  for (const payment of loan.extraPayments) {
+    if (payment.expense?.isPaid) {
+      amounts[payment.monthKey] = (amounts[payment.monthKey] ?? 0) + payment.amount;
+    }
+  }
+  return amounts;
+}
+
+function assertExtraPaymentsRetained(
+  loan: LoanPlan,
+  replaced: Installment[],
+  replacement: { monthKey: string }[],
+) {
+  const removedMonths = new Set(replaced.map((row) => row.monthKey));
+  for (const row of replacement) removedMonths.delete(row.monthKey);
+  if (loan.extraPayments.some(({ monthKey, expense }) => removedMonths.has(monthKey) &&
+    (expense?.isPaid || expense?.firstPersonPaidAt || expense?.secondPersonPaidAt))) {
+    throw new BudgetError("En redan betald eller delbetald extra amortering skulle hamna utanför betalplanen.");
+  }
+}
+
+async function insertInstallments(
+  tx: Prisma.TransactionClient,
+  loanId: string,
+  schedule: LoanScheduleRow[],
+  sequenceOffset = 0,
+) {
+  if (!schedule.length) return;
+  await tx.loanInstallment.createMany({
+    data: schedule.map((row) => ({
+      loanId,
+      sequence: sequenceOffset + row.sequence,
+      monthKey: row.monthKey,
+      openingPrincipal: row.openingPrincipal,
+      principalAmount: row.principalAmount,
+      interestAmount: row.interestAmount,
+      feeAmount: row.feeAmount,
+      totalAmount: row.totalAmount,
+    })),
+  });
+}
+
+function unpaidExpenseIn(householdId: string) {
+  return {
+    isPaid: false,
+    firstPersonPaidAt: null,
+    secondPersonPaidAt: null,
+    budgetMonth: { householdId, isLocked: false },
+  };
+}
+
+const changedPlanMessage = "Betalplanen har ändrats. Ladda om sidan och försök igen.";
+
+async function removeUnpaidInstallments(
+  tx: Prisma.TransactionClient,
+  loan: LoanPlan,
+  rows: Installment[],
+) {
+  if (!rows.length) return;
+  await assertInstallmentsEditable(tx, loan, rows);
+
+  // Repeat the payment checks at write time. A partner can pay a share
+  // between loading the plan and replacing these rows.
+  const expenseIds = rows.flatMap((row) => row.expenseId ? [row.expenseId] : []);
+  if (expenseIds.length) {
+    const deleted = await tx.expense.deleteMany({
+      where: { id: { in: expenseIds }, ...unpaidExpenseIn(loan.householdId) },
+    });
+    if (deleted.count !== expenseIds.length) throw new BudgetError(changedPlanMessage);
+  }
+  // Expense deletion clears the link via ON DELETE SET NULL. A new link
+  // or replacement installment means the displayed schedule was stale.
+  const removed = await tx.loanInstallment.deleteMany({
+    where: { loanId: loan.id, id: { in: rows.map((row) => row.id) }, expenseId: null },
+  });
+  if (removed.count !== rows.length) throw new BudgetError(changedPlanMessage);
 }
 
 function assertPayerAvailable(payerType: PayerType, memberCount: number) {
   if (payerType !== PayerType.FIRST_PERSON && memberCount < 2) {
-    throw new Error("Den andra personen har inte gått med i hushållet ännu.");
+    throw new BudgetError("Den andra personen har inte gått med i hushållet ännu.");
   }
 }
 
@@ -100,7 +223,7 @@ async function createLoanWithSchedule(input: {
       },
     });
     if (!startMonth) {
-      throw new Error("Skapa lånets första budgetmånad innan lånet aktiveras.");
+      throw new BudgetError("Skapa lånets första budgetmånad innan lånet aktiveras.");
     }
     assertMonthEditable(startMonth.isLocked);
     await input.tx.expense.create({
@@ -128,18 +251,7 @@ async function createLoanWithSchedule(input: {
       annualInterestBps: input.setup.annualInterestBps,
     }],
   });
-  await input.tx.loanInstallment.createMany({
-    data: schedule.map((row) => ({
-      loanId: loan.id,
-      sequence: row.sequence,
-      monthKey: row.monthKey,
-      openingPrincipal: row.openingPrincipal,
-      principalAmount: row.principalAmount,
-      interestAmount: row.interestAmount,
-      feeAmount: row.feeAmount,
-      totalAmount: row.totalAmount,
-    })),
-  });
+  await insertInstallments(input.tx, loan.id, schedule);
   await syncLoanExpenses({
     tx: input.tx,
     householdId: input.householdId,
@@ -162,7 +274,7 @@ export async function createFinancingCaseForUser(input: {
   payerType: PayerType;
 }) {
   const household = await getHouseholdForUser(input.actorUserId);
-  if (!household) throw new Error("Du behöver ett hushåll först.");
+  if (!household) throw new BudgetError("Du behöver ett hushåll först.");
   assertPayerAvailable(input.payerType, household.members.length);
 
   return db.financingCase.create({
@@ -193,11 +305,17 @@ export async function deleteFinancingCaseForUser(input: {
       household: { members: { some: { userId: input.actorUserId } } },
     },
   });
-  if (!financingCase) throw new Error("Jämförelsen hittades inte.");
+  if (!financingCase) throw new BudgetError("Jämförelsen hittades inte.");
   if (financingCase.decision !== FinancingDecision.UNDECIDED) {
-    throw new Error("En aktiverad jämförelse kan inte tas bort från historiken.");
+    throw new BudgetError("En aktiverad jämförelse kan inte tas bort från historiken.");
   }
-  return db.financingCase.delete({ where: { id: financingCase.id } });
+  const deleted = await db.financingCase.deleteMany({
+    where: { id: financingCase.id, decision: FinancingDecision.UNDECIDED },
+  });
+  if (!deleted.count) {
+    throw new BudgetError("En aktiverad jämförelse kan inte tas bort från historiken.");
+  }
+  return financingCase;
 }
 
 export async function activateFinancingCaseForUser(input: {
@@ -206,26 +324,29 @@ export async function activateFinancingCaseForUser(input: {
   decision: "LOAN" | "CASH";
   monthId?: string | null;
 }) {
-  const financingCase = await db.financingCase.findFirst({
-    where: {
-      id: input.caseId,
-      household: { members: { some: { userId: input.actorUserId } } },
-    },
-    include: { household: { include: { members: true } } },
-  });
-  if (!financingCase) throw new Error("Jämförelsen hittades inte.");
-  if (financingCase.decision !== FinancingDecision.UNDECIDED) {
-    throw new Error("Jämförelsen har redan aktiverats.");
-  }
-
   return db.$transaction(async (tx) => {
+    // Both household members can have the same comparison open. Only the
+    // transaction that changes UNDECIDED may create an expense or loan.
+    const [financingCase] = await tx.financingCase.updateManyAndReturn({
+      where: {
+        id: input.caseId,
+        decision: FinancingDecision.UNDECIDED,
+        isArchived: false,
+        household: { members: { some: { userId: input.actorUserId } } },
+      },
+      data: { decision: input.decision, updatedByUserId: input.actorUserId },
+    });
+    if (!financingCase) {
+      throw new BudgetError("Jämförelsen hittades inte eller har redan aktiverats.");
+    }
+
     if (input.decision === "CASH") {
       const month = input.monthId
         ? await tx.budgetMonth.findFirst({
             where: { id: input.monthId, householdId: financingCase.householdId },
           })
         : null;
-      if (!month) throw new Error("Budgetmånaden hittades inte.");
+      if (!month) throw new BudgetError("Budgetmånaden hittades inte.");
       assertMonthEditable(month.isLocked);
       const expense = await tx.expense.create({
         data: {
@@ -242,15 +363,11 @@ export async function activateFinancingCaseForUser(input: {
       });
       return tx.financingCase.update({
         where: { id: financingCase.id },
-        data: {
-          decision: FinancingDecision.CASH,
-          cashExpenseId: expense.id,
-          updatedByUserId: input.actorUserId,
-        },
+        data: { cashExpenseId: expense.id },
       });
     }
 
-    const loan = await createLoanWithSchedule({
+    return createLoanWithSchedule({
       tx,
       householdId: financingCase.householdId,
       actorUserId: input.actorUserId,
@@ -268,14 +385,6 @@ export async function activateFinancingCaseForUser(input: {
         initialCashAmount: financingCase.downPayment + financingCase.setupFee,
       },
     });
-    await tx.financingCase.update({
-      where: { id: financingCase.id },
-      data: {
-        decision: FinancingDecision.LOAN,
-        updatedByUserId: input.actorUserId,
-      },
-    });
-    return loan;
   });
 }
 
@@ -284,7 +393,7 @@ export async function registerExistingLoanForUser(input: {
   setup: LoanSetupInput;
 }) {
   const household = await getHouseholdForUser(input.actorUserId);
-  if (!household) throw new Error("Du behöver ett hushåll först.");
+  if (!household) throw new BudgetError("Du behöver ett hushåll först.");
   assertPayerAvailable(input.setup.payerType, household.members.length);
 
   return db.$transaction((tx) =>
@@ -297,57 +406,103 @@ export async function registerExistingLoanForUser(input: {
   );
 }
 
-export async function getLoanDashboardForUser(actorUserId: string) {
+export async function getLoanDashboardForUser(
+  actorUserId: string,
+  view: "compare" | "active" | "history",
+) {
   const household = await getHouseholdForUser(actorUserId);
   if (!household) return null;
   await db.$transaction((tx) =>
     syncLoanExpenses({ tx, householdId: household.id, actorUserId }),
   );
-  const [cases, loans, months] = await Promise.all([
-    db.financingCase.findMany({
-      where: { householdId: household.id, isArchived: false },
-      orderBy: { updatedAt: "desc" },
-    }),
-    db.loan.findMany({
-      where: { householdId: household.id },
-      include: {
-        ratePeriods: { orderBy: { startMonth: "asc" } },
-        installments: {
-          orderBy: { sequence: "asc" },
-          include: { expense: true },
-        },
-        extraPayments: { include: { expense: true } },
-        updatedByUser: { select: { name: true } },
+  const [cases, loans, months, decisions, historicalLoans] = await Promise.all([
+    view !== "compare" ? [] : db.financingCase.findMany({
+      where: { householdId: household.id, isArchived: false, decision: "UNDECIDED" },
+      select: {
+        id: true, name: true, purchasePrice: true, downPayment: true,
+        annualInterestBps: true, termMonths: true, setupFee: true, monthlyFee: true,
+        amortizationType: true, startMonth: true, decision: true,
       },
       orderBy: { updatedAt: "desc" },
     }),
-    db.budgetMonth.findMany({
-      where: { householdId: household.id, isLocked: false },
-      select: { id: true, monthKey: true },
+    view !== "active" ? [] : db.loan.findMany({
+      where: { householdId: household.id, status: LoanStatus.ACTIVE },
+      select: {
+        id: true, name: true, initialPrincipal: true, startMonth: true, amortizationType: true,
+        termMonths: true,
+        ratePeriods: {
+          orderBy: { startMonth: "asc" },
+          select: { startMonth: true, annualInterestBps: true },
+        },
+        installments: {
+          orderBy: { sequence: "asc" },
+          select: {
+            id: true,
+            monthKey: true,
+            principalAmount: true,
+            interestAmount: true,
+            feeAmount: true,
+            totalAmount: true,
+            expense: { select: { isPaid: true, firstPersonPaidAt: true, secondPersonPaidAt: true } },
+          },
+        },
+        extraPayments: {
+          select: { amount: true, expense: { select: { isPaid: true } } },
+        },
+      },
+      orderBy: { updatedAt: "desc" },
+    }),
+    view === "history" ? [] : db.budgetMonth.findMany({
+      where: { householdId: household.id },
+      select: { id: true, monthKey: true, isLocked: true },
       orderBy: { monthKey: "asc" },
+    }),
+    view !== "history" ? [] : db.financingCase.findMany({
+      where: { householdId: household.id, isArchived: false, decision: { not: "UNDECIDED" } },
+      select: {
+        id: true, name: true, decision: true, purchasePrice: true, startMonth: true,
+        cashExpense: { select: { budgetMonth: { select: { monthKey: true } } } },
+      },
+      orderBy: { updatedAt: "desc" },
+    }),
+    view !== "history" ? [] : db.loan.findMany({
+      where: { householdId: household.id, status: { not: LoanStatus.ACTIVE } },
+      select: { id: true, name: true, status: true, initialPrincipal: true, startMonth: true },
+      orderBy: { updatedAt: "desc" },
     }),
   ]);
 
+  const locked = new Set(months.filter((month) => month.isLocked).map((month) => month.monthKey));
   return {
     household,
-    months,
-    cases: cases.map((item) => ({
-      ...item,
-      comparison: calculateFinancingComparison({
-        purchasePrice: item.purchasePrice,
-        downPayment: item.downPayment,
-        annualInterestBps: item.annualInterestBps,
-        termMonths: item.termMonths,
-        setupFee: item.setupFee,
-        monthlyFee: item.monthlyFee,
-        amortizationType: item.amortizationType,
-        startMonth: item.startMonth,
-      }),
-    })),
+    decisions,
+    historicalLoans,
+    months: months.filter((month) => !month.isLocked).map(({ id, monthKey }) => ({ id, monthKey })),
+    cases: cases.map((item) => {
+      const comparison = calculateFinancingComparison(item);
+      return {
+        ...item,
+        // A saved comparison needs the totals only, even for a 50-year loan.
+        comparison: {
+          principal: comparison.principal,
+          initialCashPayment: comparison.initialCashPayment,
+          firstMonthlyPayment: comparison.firstMonthlyPayment,
+          averageMonthlyPayment: comparison.averageMonthlyPayment,
+          lastMonthlyPayment: comparison.lastMonthlyPayment,
+          totalInterest: comparison.totalInterest,
+          totalFees: comparison.totalFees,
+          totalLoanCost: comparison.totalLoanCost,
+          extraCostComparedWithCash: comparison.extraCostComparedWithCash,
+        },
+      };
+    }),
     loans: loans.map((loan) => {
-      const nextInstallment = loan.installments.find(
-        (installment) => !installment.expense?.isPaid,
-      );
+      const installments = loan.installments.map(({ expense, ...row }) => ({
+        ...row,
+        isLocked: locked.has(row.monthKey),
+        isPaid: Boolean(expense?.isPaid),
+        isPartial: !expense?.isPaid && Boolean(expense?.firstPersonPaidAt || expense?.secondPersonPaidAt),
+      }));
       const paidPrincipal = loan.installments.reduce(
         (sum, installment) =>
           sum + (installment.expense?.isPaid ? installment.principalAmount : 0),
@@ -358,12 +513,14 @@ export async function getLoanDashboardForUser(actorUserId: string) {
         0,
       );
       return {
-        ...loan,
+        id: loan.id, name: loan.name, initialPrincipal: loan.initialPrincipal,
+        amortizationType: loan.amortizationType, startMonth: loan.startMonth,
+        termMonths: loan.termMonths, ratePeriods: loan.ratePeriods, installments,
         remainingPrincipal: Math.max(
           0,
           loan.initialPrincipal - paidPrincipal - paidExtras,
         ),
-        nextInstallment: nextInstallment ?? null,
+        nextInstallment: installments.find((row) => !row.isPaid) ?? null,
       };
     }),
   };
@@ -375,52 +532,34 @@ export async function changeLoanRateForUser(input: {
   startMonth: string;
   annualInterestBps: number;
 }) {
-  const loan = await requireLoanAccess(input.actorUserId, input.loanId);
-  if (loan.status !== LoanStatus.ACTIVE) throw new Error("Lånet är inte aktivt.");
-  const target = loan.installments.find((row) => row.monthKey === input.startMonth);
-  if (!target) throw new Error("Startmånaden finns inte i den återstående planen.");
-  const replaced = loan.installments.filter((row) => row.sequence >= target.sequence);
-  if (replaced.some((row) => row.expense?.isPaid || row.expense?.budgetMonth.isLocked)) {
-    throw new Error("Räntan kan inte ändras över en betald eller låst månad.");
-  }
-
   return db.$transaction(async (tx) => {
-    const expenseIds = replaced.flatMap((row) => row.expenseId ? [row.expenseId] : []);
-    if (expenseIds.length) await tx.expense.deleteMany({ where: { id: { in: expenseIds } } });
-    await tx.loanInstallment.deleteMany({
-      where: { loanId: loan.id, sequence: { gte: target.sequence } },
-    });
-    await tx.loanRatePeriod.deleteMany({
-      where: { loanId: loan.id, startMonth: { gte: input.startMonth } },
-    });
-    await tx.loanRatePeriod.create({
-      data: {
-        loanId: loan.id,
-        startMonth: input.startMonth,
-        annualInterestBps: input.annualInterestBps,
-        updatedByUserId: input.actorUserId,
-      },
-    });
+    const loan = await requireLoanAccess(tx, input.actorUserId, input.loanId);
+    if (loan.status !== LoanStatus.ACTIVE) throw new BudgetError("Lånet är inte aktivt.");
+    const target = loan.installments.find((row) => row.monthKey === input.startMonth);
+    if (!target) throw new BudgetError("Startmånaden finns inte i den återstående planen.");
+    const replaced = loan.installments.filter((row) => row.sequence >= target.sequence);
     const schedule = buildLoanSchedule({
       principal: target.openingPrincipal,
-      termMonths: loan.termMonths - target.sequence + 1,
+      termMonths: Math.max(1, loan.termMonths - target.sequence + 1),
       amortizationType: loan.amortizationType,
       monthlyFee: loan.monthlyFee,
       startMonth: input.startMonth,
-      rates: [{ startMonth: input.startMonth, annualInterestBps: input.annualInterestBps }],
+      rates: [
+        { startMonth: input.startMonth, annualInterestBps: input.annualInterestBps },
+        ...loan.ratePeriods.filter((row) => row.startMonth > input.startMonth),
+      ],
+      extraPayments: paidExtrasByMonth(loan),
     });
-    await tx.loanInstallment.createMany({
-      data: schedule.map((row) => ({
-        loanId: loan.id,
-        sequence: target.sequence + row.sequence - 1,
-        monthKey: row.monthKey,
-        openingPrincipal: row.openingPrincipal,
-        principalAmount: row.principalAmount,
-        interestAmount: row.interestAmount,
-        feeAmount: row.feeAmount,
-        totalAmount: row.totalAmount,
-      })),
+    assertExtraPaymentsRetained(loan, replaced, schedule);
+    await removeUnpaidInstallments(tx, loan, replaced);
+    const period = { loanId: loan.id, startMonth: input.startMonth };
+    const rate = { annualInterestBps: input.annualInterestBps, updatedByUserId: input.actorUserId };
+    await tx.loanRatePeriod.upsert({
+      where: { loanId_startMonth: period },
+      create: { ...period, ...rate },
+      update: rate,
     });
+    await insertInstallments(tx, loan.id, schedule, target.sequence - 1);
     await tx.loan.update({
       where: { id: loan.id },
       data: { updatedByUserId: input.actorUserId },
@@ -435,14 +574,30 @@ export async function addLoanExtraPaymentForUser(input: {
   monthId: string;
   amount: number;
 }) {
-  const loan = await requireLoanAccess(input.actorUserId, input.loanId);
-  const month = await db.budgetMonth.findFirst({
-    where: { id: input.monthId, householdId: loan.householdId },
-  });
-  if (!month) throw new Error("Budgetmånaden hittades inte.");
-  assertMonthEditable(month.isLocked);
-
   return db.$transaction(async (tx) => {
+    const month = await tx.budgetMonth.findFirst({
+      where: {
+        id: input.monthId,
+        household: { members: { some: { userId: input.actorUserId } } },
+      },
+      select: { id: true, householdId: true, monthKey: true, isLocked: true },
+    });
+    if (!month) throw new BudgetError("Budgetmånaden hittades inte.");
+    assertMonthEditable(month.isLocked);
+
+    const loan = await tx.loan.findFirst({
+      where: { id: input.loanId, householdId: month.householdId },
+      select: {
+        id: true, name: true, payerType: true, status: true,
+        installments: { where: { monthKey: month.monthKey }, select: { id: true }, take: 1 },
+      },
+    });
+    if (!loan) throw new BudgetError("Lånet hittades inte.");
+    if (loan.status !== LoanStatus.ACTIVE) throw new BudgetError("Lånet är inte aktivt.");
+    if (!loan.installments.length) {
+      throw new BudgetError("Välj en budgetmånad som ingår i lånets betalplan.");
+    }
+
     const expense = await tx.expense.create({
       data: {
         budgetMonthId: month.id,
@@ -475,53 +630,59 @@ export async function adjustLoanInstallmentForUser(input: {
   monthId: string;
   totalAmount: number;
 }) {
-  const loan = await requireLoanAccess(input.actorUserId, input.loanId);
-  if (loan.status !== LoanStatus.ACTIVE) throw new Error("Lånet är inte aktivt.");
-  const target = loan.installments.find((row) => row.id === input.installmentId);
-  if (!target) throw new Error("Betalningen hittades inte.");
-  if (target.expense?.isPaid || target.expense?.budgetMonth.isLocked) {
-    throw new Error("En betald eller låst betalning kan inte justeras.");
-  }
-  const destinationMonth = await db.budgetMonth.findFirst({
-    where: { id: input.monthId, householdId: loan.householdId },
-  });
-  if (!destinationMonth) throw new Error("Budgetmånaden hittades inte.");
-  assertMonthEditable(destinationMonth.isLocked);
-  if (destinationMonth.monthKey < loan.startMonth) {
-    throw new Error("Betalningen kan inte flyttas före lånets startmånad.");
-  }
-  const minimumAmount = target.interestAmount + target.feeAmount + 1;
-  if (input.totalAmount < minimumAmount) {
-    throw new Error("Beloppet måste täcka ränta, avgift och minst en krona amortering.");
-  }
-  const principalAmount = Math.min(
-    target.openingPrincipal,
-    input.totalAmount - target.interestAmount - target.feeAmount,
-  );
-  const normalizedTotal = principalAmount + target.interestAmount + target.feeAmount;
-  const future = loan.installments.filter((row) => row.sequence > target.sequence);
-  if (future.some((row) => row.expense?.isPaid || row.expense?.budgetMonth.isLocked)) {
-    throw new Error("Framtida betalda eller låsta månader hindrar omräkningen.");
-  }
-
   return db.$transaction(async (tx) => {
-    const futureExpenseIds = future.flatMap((row) => row.expenseId ? [row.expenseId] : []);
-    if (futureExpenseIds.length) {
-      await tx.expense.deleteMany({ where: { id: { in: futureExpenseIds } } });
-    }
-    await tx.loanInstallment.deleteMany({
-      where: { loanId: loan.id, sequence: { gt: target.sequence } },
+    const loan = await requireLoanAccess(tx, input.actorUserId, input.loanId);
+    if (loan.status !== LoanStatus.ACTIVE) throw new BudgetError("Lånet är inte aktivt.");
+    const target = loan.installments.find((row) => row.id === input.installmentId);
+    if (!target) throw new BudgetError("Betalningen hittades inte.");
+    await assertInstallmentsEditable(tx, loan, [target]);
+    const destinationMonth = await tx.budgetMonth.findFirst({
+      where: { id: input.monthId, householdId: loan.householdId },
+      select: { id: true, monthKey: true, isLocked: true },
     });
+    if (!destinationMonth) throw new BudgetError("Budgetmånaden hittades inte.");
+    assertMonthEditable(destinationMonth.isLocked);
+    if (destinationMonth.monthKey < loan.startMonth) {
+      throw new BudgetError("Betalningen kan inte flyttas före lånets startmånad.");
+    }
+    if (loan.installments.some((row) =>
+      row.sequence < target.sequence && row.monthKey >= destinationMonth.monthKey
+    )) {
+      throw new BudgetError("Välj en månad efter föregående betalning.");
+    }
+    const minimumAmount = target.interestAmount + target.feeAmount + 1;
+    if (input.totalAmount < minimumAmount) {
+      throw new BudgetError("Beloppet måste täcka ränta, avgift och minst ett öre amortering.");
+    }
+    const principalAmount = Math.min(
+      target.openingPrincipal,
+      input.totalAmount - target.interestAmount - target.feeAmount,
+    );
+    const normalizedTotal = principalAmount + target.interestAmount + target.feeAmount;
+    const future = loan.installments.filter((row) => row.sequence > target.sequence);
+    const extraPayments = paidExtrasByMonth(loan);
+    const schedule = buildLoanSchedule({
+      principal: target.openingPrincipal - principalAmount - (extraPayments[destinationMonth.monthKey] ?? 0),
+      termMonths: Math.max(1, loan.termMonths - target.sequence),
+      amortizationType: loan.amortizationType,
+      monthlyFee: loan.monthlyFee,
+      startMonth: nextLoanMonthKey(destinationMonth.monthKey),
+      rates: loan.ratePeriods,
+      extraPayments,
+    });
+    assertExtraPaymentsRetained(loan, [target, ...future], [destinationMonth, ...schedule]);
+    await removeUnpaidInstallments(tx, loan, future);
     let expenseId = target.expenseId;
     if (expenseId) {
-      await tx.expense.update({
-        where: { id: expenseId },
+      const moved = await tx.expense.updateMany({
+        where: { id: expenseId, ...unpaidExpenseIn(loan.householdId) },
         data: {
           budgetMonthId: destinationMonth.id,
           amount: normalizedTotal,
           updatedByUserId: input.actorUserId,
         },
       });
+      if (!moved.count) throw new BudgetError(changedPlanMessage);
     } else {
       const expense = await tx.expense.create({
         data: {
@@ -538,8 +699,8 @@ export async function adjustLoanInstallmentForUser(input: {
       });
       expenseId = expense.id;
     }
-    await tx.loanInstallment.update({
-      where: { id: target.id },
+    const adjusted = await tx.loanInstallment.updateMany({
+      where: { id: target.id, expenseId: target.expenseId, updatedAt: target.updatedAt },
       data: {
         monthKey: destinationMonth.monthKey,
         principalAmount,
@@ -547,34 +708,9 @@ export async function adjustLoanInstallmentForUser(input: {
         expenseId,
       },
     });
+    if (!adjusted.count) throw new BudgetError(changedPlanMessage);
 
-    const remainingPrincipal = target.openingPrincipal - principalAmount;
-    if (remainingPrincipal > 0) {
-      const nextMonth = nextLoanMonthKey(destinationMonth.monthKey);
-      const rate = [...loan.ratePeriods]
-        .filter((item) => item.startMonth <= nextMonth)
-        .at(-1)?.annualInterestBps ?? 0;
-      const schedule = buildLoanSchedule({
-        principal: remainingPrincipal,
-        termMonths: Math.max(1, loan.termMonths - target.sequence),
-        amortizationType: loan.amortizationType,
-        monthlyFee: loan.monthlyFee,
-        startMonth: nextMonth,
-        rates: [{ startMonth: nextMonth, annualInterestBps: rate }],
-      });
-      await tx.loanInstallment.createMany({
-        data: schedule.map((row) => ({
-          loanId: loan.id,
-          sequence: target.sequence + row.sequence,
-          monthKey: row.monthKey,
-          openingPrincipal: row.openingPrincipal,
-          principalAmount: row.principalAmount,
-          interestAmount: row.interestAmount,
-          feeAmount: row.feeAmount,
-          totalAmount: row.totalAmount,
-        })),
-      });
-    }
+    await insertInstallments(tx, loan.id, schedule, target.sequence);
     await tx.loan.update({
       where: { id: loan.id },
       data: { updatedByUserId: input.actorUserId },
@@ -583,6 +719,8 @@ export async function adjustLoanInstallmentForUser(input: {
   });
 }
 
+// The payment transaction syncs household expenses once, after all affected
+// loans have been rebuilt (a Swish transfer can cover multiple loans).
 export async function rebuildLoanAfterExtraPayment(input: {
   tx: Prisma.TransactionClient;
   actorUserId: string;
@@ -591,91 +729,62 @@ export async function rebuildLoanAfterExtraPayment(input: {
 }) {
   const loan = await input.tx.loan.findUnique({
     where: { id: input.loanId },
-    include: {
-      ratePeriods: { orderBy: { startMonth: "asc" } },
-      installments: {
-        orderBy: { sequence: "asc" },
-        include: { expense: { include: { budgetMonth: true } } },
-      },
-      extraPayments: { include: { expense: true } },
-    },
+    include: loanPlanDetails,
   });
   if (!loan || loan.status === LoanStatus.CANCELLED) return;
   const current = loan.installments.find((row) => row.monthKey === input.monthKey);
-  if (!current) return;
-  const nextMonth = nextLoanMonthKey(input.monthKey);
-  const future = loan.installments.filter((row) => row.sequence > current.sequence);
-  if (future.some((row) => row.expense?.isPaid || row.expense?.budgetMonth.isLocked)) {
-    throw new Error("Framtida betalda eller låsta månader hindrar omräkningen.");
-  }
-  const paidExtra = loan.extraPayments
-    .filter((payment) => payment.monthKey === input.monthKey && payment.expense?.isPaid)
-    .reduce((sum, payment) => sum + payment.amount, 0);
-  const principal = Math.max(
-    0,
-    current.openingPrincipal - current.principalAmount - paidExtra,
-  );
-
-  const expenseIds = future.flatMap((row) => row.expenseId ? [row.expenseId] : []);
-  if (expenseIds.length) await input.tx.expense.deleteMany({ where: { id: { in: expenseIds } } });
-  await input.tx.loanInstallment.deleteMany({
-    where: { loanId: loan.id, sequence: { gt: current.sequence } },
-  });
-  if (principal === 0) {
-    const allScheduledPaymentsPaid = loan.installments
-      .filter((row) => row.sequence <= current.sequence)
-      .every((row) => row.expense?.isPaid);
-    await input.tx.loan.update({
-      where: { id: loan.id },
-      data: {
-        status: allScheduledPaymentsPaid
-          ? LoanStatus.PAID_OFF
-          : LoanStatus.ACTIVE,
-        updatedByUserId: input.actorUserId,
-      },
-    });
+  const extraPayments = paidExtrasByMonth(loan);
+  if (!current) {
+    // A previous extra payment may have shortened the plan since this
+    // expense was added. Still permit undoing a payment in a removed month.
+    if (extraPayments[input.monthKey]) {
+      throw new BudgetError("Månaden ingår inte längre i lånets betalplan.");
+    }
     return;
   }
-  const activeRate = [...loan.ratePeriods]
-    .filter((rate) => rate.startMonth <= nextMonth)
-    .at(-1)?.annualInterestBps ?? 0;
-  const firstFuture = future[0];
-  const schedule = buildLoanSchedule({
-    principal,
+  const future = loan.installments.filter((row) => row.sequence > current.sequence);
+  const beforeExtras = current.openingPrincipal - current.principalAmount;
+  const principal = Math.max(0, beforeExtras - (extraPayments[input.monthKey] ?? 0));
+  const terms = {
     termMonths: Math.max(1, loan.termMonths - current.sequence),
     amortizationType: loan.amortizationType,
     monthlyFee: loan.monthlyFee,
-    startMonth: nextMonth,
-    rates: [{ startMonth: nextMonth, annualInterestBps: activeRate }],
+    startMonth: nextLoanMonthKey(input.monthKey),
+    rates: loan.ratePeriods,
+  };
+  // Reversing an extra payment can leave only a reduced final installment
+  // as a reference. Reusing that amount would inflate the last bill. If
+  // other extras remain, derive the regular payment before deducting them.
+  const reducedFinal = future.length === 1 && principal > future[0].openingPrincipal;
+  const regularPayment = (reducedFinal ? undefined : future[0]) ??
+    (principal > 0 && principal < beforeExtras
+      ? buildLoanSchedule({ ...terms, principal: beforeExtras })[0]
+      : undefined);
+  const schedule = buildLoanSchedule({
+    ...terms,
+    principal,
+    extraPayments,
     annuityPaymentAmount:
-      loan.amortizationType === LoanAmortizationType.ANNUITY && firstFuture
-        ? firstFuture.totalAmount - firstFuture.feeAmount
+      loan.amortizationType === LoanAmortizationType.ANNUITY && regularPayment
+        ? regularPayment.totalAmount - regularPayment.feeAmount
         : undefined,
     straightPrincipalAmount:
-      loan.amortizationType === LoanAmortizationType.STRAIGHT && firstFuture
-        ? firstFuture.principalAmount
+      loan.amortizationType === LoanAmortizationType.STRAIGHT && regularPayment
+        ? regularPayment.principalAmount
         : undefined,
   });
-  await input.tx.loanInstallment.createMany({
-    data: schedule.map((row) => ({
-      loanId: loan.id,
-      sequence: current.sequence + row.sequence,
-      monthKey: row.monthKey,
-      openingPrincipal: row.openingPrincipal,
-      principalAmount: row.principalAmount,
-      interestAmount: row.interestAmount,
-      feeAmount: row.feeAmount,
-      totalAmount: row.totalAmount,
-    })),
-  });
+  assertExtraPaymentsRetained(loan, future, schedule);
+  await removeUnpaidInstallments(input.tx, loan, future);
+  await insertInstallments(input.tx, loan.id, schedule, current.sequence);
+  const paidOff = principal === 0 && loan.installments
+    .filter((row) => row.sequence <= current.sequence)
+    .every((row) => row.expense?.isPaid);
   await input.tx.loan.update({
     where: { id: loan.id },
-    data: { status: LoanStatus.ACTIVE, updatedByUserId: input.actorUserId },
-  });
-  await syncLoanExpenses({
-    tx: input.tx,
-    householdId: loan.householdId,
-    actorUserId: input.actorUserId,
+    data: {
+      status: paidOff ? LoanStatus.PAID_OFF : LoanStatus.ACTIVE,
+      updatedByUserId: input.actorUserId,
+    },
   });
 }
 
@@ -686,9 +795,11 @@ export async function syncLoanStatusFromInstallments(input: {
 }) {
   const loan = await input.tx.loan.findUnique({
     where: { id: input.loanId },
-    include: {
+    select: {
+      id: true,
+      status: true,
       installments: {
-        include: { expense: { select: { isPaid: true } } },
+        select: { expense: { select: { isPaid: true } } },
       },
     },
   });

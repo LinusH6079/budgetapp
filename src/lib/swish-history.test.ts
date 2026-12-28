@@ -10,6 +10,8 @@ function expense(
     swishId: null,
     firstPersonSwishId: null,
     secondPersonSwishId: null,
+    firstPersonPaidAt: null,
+    secondPersonPaidAt: null,
     paidAt: new Date("2026-08-01T12:00:00Z"),
     updatedAt: new Date("2026-08-01T12:00:00Z"),
     budgetMonth: { monthKey: "2026-08" },
@@ -18,6 +20,22 @@ function expense(
 }
 
 describe("Swish history", () => {
+  it("keeps the original timestamp of each share after a later payment or rename", () => {
+    const first = new Date("2026-08-03T22:30:00Z");
+    const second = new Date("2026-08-07T10:20:00Z");
+    const history = buildSwishHistory([
+      expense({
+        id: "shared", amount: 10_001, payerType: "SHARED",
+        firstPersonSwishId: "A", firstPersonPaidAt: first,
+        secondPersonSwishId: "B", secondPersonPaidAt: second,
+        paidAt: second, updatedAt: new Date("2026-08-09T15:00:00Z"),
+      }),
+    ]);
+    expect(history.map(({ swishId, latestAt }) => [swishId, latestAt])).toEqual([
+      ["B", second], ["A", first],
+    ]);
+  });
+
   it("groups whole expenses by Swish ID", () => {
     const history = buildSwishHistory([
       expense({ id: "one", amount: 4_000, swishId: "SWISH-1" }),

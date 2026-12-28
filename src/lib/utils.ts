@@ -1,9 +1,4 @@
-import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
-
-export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
+export { clsx as cn } from "clsx";
 
 export function notFoundMessage(entity: string) {
   return `${entity} hittades inte.`;

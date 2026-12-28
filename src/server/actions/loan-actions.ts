@@ -1,6 +1,7 @@
 "use server";
 
 import { requireUser } from "@/lib/session";
+import { actionError } from "@/server/services/access";
 import {
   existingLoanSchema,
   deleteFinancingCaseSchema,
@@ -58,7 +59,7 @@ export async function createFinancingCaseAction(formData: FormData) {
     redirectWithMessage(
       RETURN_TO,
       "error",
-      error instanceof Error ? error.message : "Kunde inte spara jämförelsen.",
+      actionError(error, "Kunde inte spara jämförelsen."),
     );
   }
   revalidateBudgetPaths(RETURN_TO);
@@ -96,7 +97,7 @@ export async function activateFinancingCaseAction(formData: FormData) {
     redirectWithMessage(
       `${RETURN_TO}?tab=compare&caseId=${parsed.data.caseId}`,
       "error",
-      error instanceof Error ? error.message : "Kunde inte aktivera valet.",
+      actionError(error, "Kunde inte aktivera valet."),
     );
   }
 
@@ -105,8 +106,8 @@ export async function activateFinancingCaseAction(formData: FormData) {
     `${RETURN_TO}?tab=${parsed.data.decision === "LOAN" ? "active" : "history"}`,
     "notice",
     parsed.data.decision === "LOAN"
-      ? "Lånet aktiverades och månadsutgifterna skapades."
-      : "Direktbetalningen lades till i budgeten.",
+      ? "Lånets betalplan sparades i budgeten."
+      : "Direktköpet lades till i budgeten.",
   );
 }
 
@@ -127,7 +128,7 @@ export async function deleteFinancingCaseAction(formData: FormData) {
     redirectWithMessage(
       `${RETURN_TO}?tab=compare`,
       "error",
-      error instanceof Error ? error.message : "Jämförelsen kunde inte tas bort.",
+      actionError(error, "Jämförelsen kunde inte tas bort."),
     );
   }
   revalidateBudgetPaths(RETURN_TO);
@@ -166,7 +167,7 @@ export async function registerExistingLoanAction(formData: FormData) {
     redirectWithMessage(
       `${RETURN_TO}?tab=active`,
       "error",
-      error instanceof Error ? error.message : "Kunde inte registrera lånet.",
+      actionError(error, "Kunde inte registrera lånet."),
     );
   }
 
@@ -195,7 +196,7 @@ export async function changeLoanRateAction(formData: FormData) {
     redirectWithMessage(
       `${RETURN_TO}?tab=active`,
       "error",
-      error instanceof Error ? error.message : "Kunde inte ändra räntan.",
+      actionError(error, "Kunde inte ändra räntan."),
     );
   }
   revalidateBudgetPaths(RETURN_TO);
@@ -223,7 +224,7 @@ export async function addLoanExtraPaymentAction(formData: FormData) {
     redirectWithMessage(
       `${RETURN_TO}?tab=active`,
       "error",
-      error instanceof Error ? error.message : "Kunde inte lägga till amorteringen.",
+      actionError(error, "Kunde inte lägga till amorteringen."),
     );
   }
   revalidateBudgetPaths(RETURN_TO);
@@ -256,7 +257,7 @@ export async function adjustLoanInstallmentAction(formData: FormData) {
     redirectWithMessage(
       `${RETURN_TO}?tab=active`,
       "error",
-      error instanceof Error ? error.message : "Kunde inte justera betalningen.",
+      actionError(error, "Kunde inte justera betalningen."),
     );
   }
   revalidateBudgetPaths(RETURN_TO);

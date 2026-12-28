@@ -5,6 +5,7 @@ import { Ellipsis, Lock, LockOpen, Trash2 } from "lucide-react";
 
 import { FormStatusButton } from "@/components/form-status-button";
 import { ModalLauncher } from "@/components/modal-launcher";
+import { formatMonthLabel } from "@/lib/date";
 import { deleteMonthAction, toggleMonthLockAction } from "@/server/actions/month-actions";
 
 type MonthOverflowActionsProps = {
@@ -24,8 +25,9 @@ export function MonthOverflowActions({
 
   return (
     <ModalLauncher
-      title="Månadshantering"
-      description="Lås eller ta bort den här månaden."
+      title={`Hantera ${formatMonthLabel(monthKey)}`}
+      onDismiss={() => setConfirmDelete(false)}
+      description={isLocked ? "Lås upp månaden för att kunna ändra eller ta bort den." : "Lås eller ta bort den här månaden."}
       trigger={
         <span className="icon-action-button">
           <Ellipsis className="h-4 w-4" />
@@ -44,7 +46,7 @@ export function MonthOverflowActions({
           </FormStatusButton>
         </form>
 
-        {!confirmDelete ? (
+        {isLocked ? null : !confirmDelete ? (
           <button
             type="button"
             onClick={() => setConfirmDelete(true)}
@@ -56,7 +58,9 @@ export function MonthOverflowActions({
         ) : (
           <div className="rounded-[18px] border border-[var(--color-danger)]/20 bg-[var(--color-danger-soft)] px-4 py-4">
             <p className="text-sm font-medium text-[var(--color-danger)]">Bekräfta borttagning av {monthKey}</p>
-            <p className="mt-1 text-sm text-[var(--color-muted)]">Det här går inte att ångra.</p>
+            <p className="mt-1 text-sm text-[var(--color-muted)]">
+              Inkomster, anteckningar, utgifter och deras betalningsuppgifter tas bort för hela hushållet. Det går inte att ångra.
+            </p>
 
             <div className="mt-4 grid grid-cols-2 gap-2">
               <button

@@ -1,14 +1,15 @@
 import { cache } from "react";
-import type { ExpenseOrigin } from "@prisma/client";
+import type { ExpenseOrigin, Prisma } from "@prisma/client";
 import { buildMonthSummary } from "@/lib/budget-calculations";
-import { compareMonthKeys, getNextMonthKey, getPreviousMonthKey } from "@/lib/date";
+import { compareMonthKeys, getNextMonthKey, getPreviousMonthKey, isMonthKey } from "@/lib/date";
 import { db } from "@/lib/db";
 import { getBudgetMonthKeyForPayCycle } from "@/lib/pay-cycle";
-import { budgetMonthDetailsArgs } from "@/lib/types";
-import { assertMonthEditable } from "@/server/services/access";
+import { budgetMonthDetailsArgs, expenseAmounts, snapshotAmounts } from "@/lib/types";
+import { BudgetError, assertMonthEditable } from "@/server/services/access";
 import { syncAutomaticAnnualSavingExpenses } from "@/server/services/annual-saving-expenses";
 import { getHouseholdForUser, mapMembersToSlots } from "@/server/services/households";
 import { syncLoanExpenses } from "@/server/services/loan-payment-sync";
+import { runSerializable } from "@/server/services/transactions";
 
 type RecurringExpenseSource = {
   id: string;
@@ -80,24 +81,15 @@ export function buildRecurringExpenseCopies<T extends RecurringExpenseSource>(
     );
 }
 
-async function requireMonthAccessById(userId: string, monthId: string) {
-  const month = await db.budgetMonth.findUnique({
-    where: {
-      id: monthId,
-    },
-    include: {
-      household: {
-        include: {
-          members: true,
-        },
-      },
+async function requireMonthAccessById(userId: string, monthId: string, tx: Prisma.TransactionClient = db) {
+  const month = await tx.budgetMonth.findFirst({
+    where: { id: monthId, household: { members: { some: { userId } } } },
+    select: {
+      householdId: true, monthKey: true, isLocked: true,
+      household: { select: { members: { select: { userId: true } } } },
     },
   });
-
-  if (!month || !month.household.members.some((member) => member.userId === userId)) {
-    throw new Error("Månaden hittades inte.");
-  }
-
+  if (!month) throw new BudgetError("Månaden hittades inte.");
   return month;
 }
 
@@ -125,27 +117,21 @@ export const getMonthsForUser = cache(async (userId: string) => {
 });
 
 export const getMonthPageData = cache(async (userId: string, monthKey: string) => {
+  if (!isMonthKey(monthKey)) return null;
+
   const household = await getHouseholdForUser(userId);
 
   if (!household) {
     return null;
   }
 
-  const activeMonth = await db.budgetMonth.findUnique({
-    where: {
-      householdId_monthKey: {
-        householdId: household.id,
-        monthKey,
+  const [activeMonth, previousMonth] = await Promise.all([
+    db.budgetMonth.findUnique({
+      where: {
+        householdId_monthKey: { householdId: household.id, monthKey },
       },
-    },
-    ...budgetMonthDetailsArgs,
-  });
-
-  if (!activeMonth) {
-    return null;
-  }
-
-  const [previousMonth, nextMonth] = await Promise.all([
+      ...budgetMonthDetailsArgs,
+    }),
     db.budgetMonth.findUnique({
       where: {
         householdId_monthKey: {
@@ -153,37 +139,30 @@ export const getMonthPageData = cache(async (userId: string, monthKey: string) =
           monthKey: getPreviousMonthKey(monthKey),
         },
       },
-      include: {
-        personSnapshots: true,
-        expenses: true,
-      },
-    }),
-    db.budgetMonth.findUnique({
-      where: {
-        householdId_monthKey: {
-          householdId: household.id,
-          monthKey: getNextMonthKey(monthKey),
-        },
-      },
-      include: {
-        personSnapshots: true,
+      select: {
+        monthKey: true,
+        personSnapshots: { select: snapshotAmounts },
+        expenses: { select: expenseAmounts },
       },
     }),
   ]);
 
-  const orderedMembers = mapMembersToSlots(household).map((member) => ({
-    userId: member.userId,
-    name: member.name,
-    email: member.email,
-    slot: member.slot,
+  if (!activeMonth) return null;
+
+  const orderedMembers = mapMembersToSlots(household);
+  // Old files can omit one person. Use the same zero balance for both
+  // the income form and the prior month's carry-over comparison.
+  const personSnapshots = orderedMembers.map(({ userId, name }) => ({
+    userId, incomeAmount: 0, carryOverAmount: 0, updatedAt: null,
+    ...activeMonth.personSnapshots.find((row) => row.userId === userId),
+    user: { name },
   }));
 
   const summary = buildMonthSummary({
     monthKey: activeMonth.monthKey,
-    snapshots: activeMonth.personSnapshots,
+    snapshots: personSnapshots,
     expenses: activeMonth.expenses,
     orderedMembers,
-    nextMonthSnapshots: nextMonth?.personSnapshots,
   });
 
   const previousSummary = previousMonth
@@ -192,15 +171,13 @@ export const getMonthPageData = cache(async (userId: string, monthKey: string) =
         snapshots: previousMonth.personSnapshots,
         expenses: previousMonth.expenses,
         orderedMembers,
-        nextMonthSnapshots: activeMonth.personSnapshots,
+        nextMonthSnapshots: personSnapshots,
       })
     : null;
 
   return {
     household,
-    activeMonth,
-    previousMonth,
-    nextMonth,
+    activeMonth: { ...activeMonth, personSnapshots },
     summary,
     previousSummary,
   };
@@ -211,87 +188,88 @@ export async function createMonthForUser(input: {
   monthKey: string;
   copyRecurringFromMonthId?: string | null;
 }) {
-  const household = await getHouseholdForUser(input.userId);
-
-  if (!household) {
-    throw new Error("Du behöver ett hushåll innan du kan skapa månader.");
-  }
-
-  const existing = await db.budgetMonth.findUnique({
-    where: {
-      householdId_monthKey: {
-        householdId: household.id,
-        monthKey: input.monthKey,
-      },
-    },
-  });
-
-  if (existing) {
-    throw new Error("Den månaden finns redan.");
-  }
-
-  const sourceMonth = input.copyRecurringFromMonthId
-    ? await db.budgetMonth.findUnique({
-        where: {
-          id: input.copyRecurringFromMonthId,
-        },
-        ...budgetMonthDetailsArgs,
-      })
-    : null;
-
-  if (sourceMonth && sourceMonth.householdId !== household.id) {
-    throw new Error("Källmånaden hör inte till ditt hushåll.");
-  }
-
-  return db.$transaction(
+  return runSerializable(
     async (tx) => {
-      const month = await tx.budgetMonth.create({
-      data: {
-        householdId: household.id,
-        monthKey: input.monthKey,
-        updatedByUserId: input.userId,
-      },
-    });
-
-    const snapshotData = household.members.map((member) => ({
-      budgetMonthId: month.id,
-      userId: member.userId,
-      updatedByUserId: input.userId,
-      incomeAmount: 0,
-      carryOverAmount: 0,
-    }));
-
-    if (snapshotData.length > 0) {
-      await tx.monthlyPersonSnapshot.createMany({
-        data: snapshotData,
+      // The invite transaction reads existing months and creates snapshots for
+      // the new member. A simultaneous month creation must see that member too.
+      const household = await tx.household.findFirst({
+        where: { members: { some: { userId: input.userId } } },
+        select: { id: true, members: { select: { userId: true } } },
       });
-    }
 
-    if (sourceMonth) {
-      const recurringExpenses = buildRecurringExpenseCopies(
-        sourceMonth,
-        month.id,
-        input.monthKey,
-        input.userId,
-      );
+      if (!household) {
+        throw new BudgetError("Du behöver ett hushåll innan du kan skapa månader.");
+      }
 
-      if (recurringExpenses.length > 0) {
-        await tx.expense.createMany({
-          data: recurringExpenses,
+      const sourceMonth = input.copyRecurringFromMonthId
+        ? await tx.budgetMonth.findFirst({
+            where: { id: input.copyRecurringFromMonthId, householdId: household.id },
+            select: {
+              expenses: {
+                where: { expenseType: "RECURRING", origin: "STANDARD" },
+                select: {
+                  id: true, name: true, amount: true, category: true, expenseType: true,
+                  origin: true, planningType: true, payerType: true, firstPersonSharePercent: true,
+                  dueDate: true, note: true,
+                },
+              },
+            },
+          })
+        : null;
+
+      if (input.copyRecurringFromMonthId && !sourceMonth) {
+        throw new BudgetError("Källmånaden hittades inte i hushållet.");
+      }
+
+      const [month] = await tx.budgetMonth.createManyAndReturn({
+        data: [{
+          householdId: household.id,
+          monthKey: input.monthKey,
+          updatedByUserId: input.userId,
+        }],
+        skipDuplicates: true,
+      });
+      if (!month) throw new BudgetError("Den månaden finns redan.");
+
+      const snapshotData = household.members.map((member) => ({
+        budgetMonthId: month.id,
+        userId: member.userId,
+        updatedByUserId: input.userId,
+        incomeAmount: 0,
+        carryOverAmount: 0,
+      }));
+
+      if (snapshotData.length > 0) {
+        await tx.monthlyPersonSnapshot.createMany({
+          data: snapshotData,
         });
       }
-    }
 
-    await syncAutomaticAnnualSavingExpenses({
-      tx,
-      householdId: household.id,
-      actorUserId: input.userId,
-    });
-    await syncLoanExpenses({
-      tx,
-      householdId: household.id,
-      actorUserId: input.userId,
-    });
+      if (sourceMonth) {
+        const recurringExpenses = buildRecurringExpenseCopies(
+          sourceMonth,
+          month.id,
+          input.monthKey,
+          input.userId,
+        );
+
+        if (recurringExpenses.length > 0) {
+          await tx.expense.createMany({
+            data: recurringExpenses,
+          });
+        }
+      }
+
+      await syncAutomaticAnnualSavingExpenses({
+        tx,
+        householdId: household.id,
+        actorUserId: input.userId,
+      });
+      await syncLoanExpenses({
+        tx,
+        householdId: household.id,
+        actorUserId: input.userId,
+      });
 
       return month;
     },
@@ -306,7 +284,7 @@ export async function createNextMonthForUser(userId: string, currentMonthKey: st
   const household = await getHouseholdForUser(userId);
 
   if (!household) {
-    throw new Error("Du behöver ett hushåll innan du kan skapa nästa månad.");
+    throw new BudgetError("Du behöver ett hushåll innan du kan skapa nästa månad.");
   }
 
   const currentMonth = await db.budgetMonth.findUnique({
@@ -319,7 +297,7 @@ export async function createNextMonthForUser(userId: string, currentMonthKey: st
   });
 
   if (!currentMonth) {
-    throw new Error("Nuvarande månad hittades inte.");
+    throw new BudgetError("Nuvarande månad hittades inte.");
   }
 
   return createMonthForUser({
@@ -335,33 +313,33 @@ export async function updateSnapshotValuesForUser(input: {
   targetUserId: string;
   incomeAmount: number;
   carryOverAmount: number;
+  expectedUpdatedAt: string | null;
 }) {
-  const month = await requireMonthAccessById(input.actorUserId, input.monthId);
-  assertMonthEditable(month.isLocked);
+  return runSerializable(async (tx) => {
+    const month = await requireMonthAccessById(input.actorUserId, input.monthId, tx);
+    assertMonthEditable(month.isLocked);
+    if (!month.household.members.some((member) => member.userId === input.targetUserId)) {
+      throw new BudgetError("Användaren hör inte till hushållet.");
+    }
 
-  if (!month.household.members.some((member) => member.userId === input.targetUserId)) {
-    throw new Error("Användaren hör inte till hushållet.");
-  }
-
-  return db.monthlyPersonSnapshot.upsert({
-    where: {
-      budgetMonthId_userId: {
-        budgetMonthId: input.monthId,
-        userId: input.targetUserId,
-      },
-    },
-    create: {
-      budgetMonthId: input.monthId,
-      userId: input.targetUserId,
+    const identity = { budgetMonthId: input.monthId, userId: input.targetUserId };
+    const data = {
       incomeAmount: input.incomeAmount,
       carryOverAmount: input.carryOverAmount,
       updatedByUserId: input.actorUserId,
-    },
-    update: {
-      incomeAmount: input.incomeAmount,
-      carryOverAmount: input.carryOverAmount,
-      updatedByUserId: input.actorUserId,
-    },
+    };
+    const [snapshot] = input.expectedUpdatedAt === null
+      ? await tx.monthlyPersonSnapshot.createManyAndReturn({
+          data: [{ ...identity, ...data }], skipDuplicates: true,
+        })
+      : await tx.monthlyPersonSnapshot.updateManyAndReturn({
+          where: {
+            ...identity, updatedAt: new Date(input.expectedUpdatedAt), budgetMonth: { isLocked: false },
+          },
+          data,
+        });
+    if (!snapshot) throw new BudgetError("Månadsvärdena har ändrats. Kontrollera beloppen och försök igen.");
+    return snapshot;
   });
 }
 
@@ -369,19 +347,26 @@ export async function updateMonthNoteForUser(input: {
   actorUserId: string;
   monthId: string;
   note: string;
+  expectedUpdatedAt: string;
 }) {
-  const month = await requireMonthAccessById(input.actorUserId, input.monthId);
-  assertMonthEditable(month.isLocked);
-
-  return db.budgetMonth.update({
+  const [month] = await db.budgetMonth.updateManyAndReturn({
     where: {
       id: input.monthId,
+      household: { members: { some: { userId: input.actorUserId } } },
+      isLocked: false,
+      updatedAt: new Date(input.expectedUpdatedAt),
     },
     data: {
       note: input.note,
       updatedByUserId: input.actorUserId,
     },
   });
+  if (!month) {
+    const current = await requireMonthAccessById(input.actorUserId, input.monthId);
+    assertMonthEditable(current.isLocked);
+    throw new BudgetError("Månaden har ändrats. Läs den senaste anteckningen och försök igen.");
+  }
+  return month;
 }
 
 export async function toggleMonthLockForUser(input: {
@@ -426,6 +411,7 @@ export async function deleteMonthForUser(input: {
   monthId: string;
 }) {
   const month = await requireMonthAccessById(input.actorUserId, input.monthId);
+  assertMonthEditable(month.isLocked);
   const householdMonthKeys = await db.budgetMonth.findMany({
     where: {
       householdId: month.householdId,
@@ -439,11 +425,10 @@ export async function deleteMonthForUser(input: {
     month.monthKey,
   );
 
-  await db.budgetMonth.delete({
-    where: {
-      id: input.monthId,
-    },
+  const deleted = await db.budgetMonth.deleteMany({
+    where: { id: input.monthId, householdId: month.householdId, isLocked: false },
   });
+  if (!deleted.count) throw new BudgetError("Månaden har ändrats eller låsts. Kontrollera den på nytt.");
 
   return {
     deletedMonthKey: month.monthKey,
@@ -531,9 +516,11 @@ export async function getActiveMonthKeyForUser(
   now = new Date(),
 ) {
   const activeMonthKey = getBudgetMonthKeyForPayCycle(now);
-  const months = await getMonthsForUser(userId);
-
-  return months.some((month) => month.monthKey === activeMonthKey)
-    ? activeMonthKey
-    : null;
+  const household = await getHouseholdForUser(userId);
+  if (!household) return null;
+  const month = await db.budgetMonth.findUnique({
+    where: { householdId_monthKey: { householdId: household.id, monthKey: activeMonthKey } },
+    select: { monthKey: true },
+  });
+  return month?.monthKey ?? null;
 }

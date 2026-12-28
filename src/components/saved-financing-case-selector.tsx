@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 import {
   FinancingComparisonCard,
@@ -20,71 +19,46 @@ export function SavedFinancingCaseSelector({
   initialCaseId,
   months,
 }: SavedFinancingCaseSelectorProps) {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const [selectedCaseId, setSelectedCaseId] = useState(initialCaseId);
-  const [isPending, startTransition] = useTransition();
-
-  useEffect(() => {
-    setSelectedCaseId(initialCaseId);
-  }, [initialCaseId]);
-
+  const selectedCaseId = searchParams.get("caseId") ?? initialCaseId;
   const selectedCase = cases.find((item) => item.id === selectedCaseId) ?? cases[0];
 
   function selectCase(caseId: string) {
     if (caseId === selectedCaseId) return;
-
-    setSelectedCaseId(caseId);
-    window.dispatchEvent(new CustomEvent("app:navigation-start"));
 
     const query = new URLSearchParams(searchParams.toString());
     query.set("tab", "compare");
     query.set("caseId", caseId);
     query.delete("notice");
     query.delete("error");
+    query.delete("flash");
 
-    startTransition(() => {
-      router.replace(`${pathname}?${query.toString()}`, { scroll: false });
-    });
+    // All comparison totals are already in the current response.
+    window.history.replaceState(null, "", `${pathname}?${query.toString()}`);
   }
 
   return (
     <>
-      <FinancingComparisonCard item={selectedCase} months={months} />
-
-      {cases.length > 1 ? (
-        <section className="app-panel px-4 py-4">
-          <div className="flex items-center justify-between gap-3">
-            <p className="eyebrow-label">Sparade jämförelser</p>
-            {isPending ? <span className="spinner" aria-label="Byter jämförelse" /> : null}
-          </div>
-          <div className="mt-3 grid gap-1.5">
-            {cases.map((item) => {
-              const isSelected = item.id === selectedCase.id;
-
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectCase(item.id)}
-                  aria-pressed={isSelected}
-                  className={`flex min-h-11 touch-manipulation items-center justify-between rounded-[14px] px-3 py-2.5 text-left text-sm transition-colors active:bg-white/[0.08] ${
-                    isSelected
-                      ? "bg-[var(--color-elevated)] text-[var(--color-ink)]"
-                      : "bg-white/[0.02] text-[var(--color-muted)]"
-                  }`}
-                >
-                  <span className="min-w-0 truncate font-medium">{item.name}</span>
-                  <span className="ml-3 shrink-0 text-xs text-[var(--color-muted)]">
-                    {formatCurrency(item.purchasePrice)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+      {cases.length > 1 && (
+        <label className="flex min-w-0 items-center gap-3">
+          <span className="shrink-0 text-sm font-medium text-[var(--color-muted)]">
+            Jämförelse
+          </span>
+          <select
+            value={selectedCase.id}
+            onChange={(event) => selectCase(event.target.value)}
+            className="min-w-0 flex-1 truncate"
+          >
+            {cases.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name} · {formatCurrency(item.purchasePrice)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <FinancingComparisonCard key={selectedCase.id} item={selectedCase} months={months} />
     </>
   );
 }

@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { BudgetError } from "@/server/services/access";
 import { calendarDateKey, getPayCycle } from "@/lib/pay-cycle";
 import { getHouseholdForUser } from "@/server/services/households";
 
@@ -17,11 +18,13 @@ export async function getSpendingPaceForUser(
   const weekStartKey = calendarDateKey(cycle.weekStartDate);
   const [settings, entries] = await Promise.all([
     db.spendingPaceSettings.findUnique({
+      select: { monthlyLimit: true, weeklyLimit: true },
       where: {
         householdId: household.id,
       },
     }),
     db.spendingPaceEntry.findMany({
+      select: { id: true, amount: true, weekStartKey: true, createdAt: true },
       where: {
         householdId: household.id,
         cycleStartKey,
@@ -83,7 +86,7 @@ export async function saveSpendingPaceSettingsForUser(input: {
   const household = await getHouseholdForUser(input.userId);
 
   if (!household) {
-    throw new Error("Hushållet hittades inte.");
+    throw new BudgetError("Hushållet hittades inte.");
   }
 
   return db.spendingPaceSettings.upsert({
@@ -112,7 +115,7 @@ export async function saveCurrentWeekSpendingForUser(input: {
   const household = await getHouseholdForUser(input.userId);
 
   if (!household) {
-    throw new Error("Hushållet hittades inte.");
+    throw new BudgetError("Hushållet hittades inte.");
   }
 
   const cycle = getPayCycle(input.now);
@@ -137,7 +140,7 @@ export async function deleteSpendingPaceEntryForUser(input: {
   const household = await getHouseholdForUser(input.userId);
 
   if (!household) {
-    throw new Error("Hushållet hittades inte.");
+    throw new BudgetError("Hushållet hittades inte.");
   }
 
   const result = await db.spendingPaceEntry.deleteMany({
@@ -148,7 +151,7 @@ export async function deleteSpendingPaceEntryForUser(input: {
   });
 
   if (result.count === 0) {
-    throw new Error("Utgiften hittades inte.");
+    throw new BudgetError("Utgiften hittades inte.");
   }
 
   return result;

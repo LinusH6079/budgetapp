@@ -1,9 +1,10 @@
 "use client";
 
-import { ExpenseType, PayerType } from "@prisma/client";
+import type { ExpenseType, PayerType } from "@prisma/client";
 import { Check } from "lucide-react";
 import { useState } from "react";
 
+import { AmountInput } from "@/components/amount-input";
 import { FormStatusButton } from "@/components/form-status-button";
 import { formatEditableAmount } from "@/lib/money";
 import { saveExpenseAction } from "@/server/actions/expense-actions";
@@ -19,8 +20,11 @@ type ExpenseFormProps = {
     category: string;
     expenseType: ExpenseType;
     payerType: PayerType;
+    firstPersonSharePercent: number | null;
     isPaid: boolean;
-    paidAt: Date | null;
+    firstPersonPaidAt: Date | null;
+    secondPersonPaidAt: Date | null;
+    updatedAt: Date;
     annualBudgetItem: {
       id: string;
       name: string;
@@ -41,20 +45,26 @@ export function ExpenseForm({
   monthId,
   returnTo,
   isLocked,
-  expense,
+  expense: currentExpense,
   memberOptions,
   currentUserPayerType,
   annualBudgetOptions,
 }: ExpenseFormProps) {
+  // Keep the form and its version together even if another save finishes
+  // in the background while this dialog is open.
+  const [expense] = useState(currentExpense);
+  const hasPayment = Boolean(expense?.isPaid || expense?.firstPersonPaidAt || expense?.secondPersonPaidAt);
+  const goal = expense?.annualBudgetItem;
+  const archivedGoal = goal && !annualBudgetOptions.some((item) => item.id === goal.id);
   const initialPayers =
-    expense?.payerType === PayerType.SHARED
+    expense?.payerType === "SHARED"
       ? memberOptions.map((option) => option.value)
       : [expense?.payerType ?? currentUserPayerType];
   const [selectedPayers, setSelectedPayers] = useState<
     Array<"FIRST_PERSON" | "SECOND_PERSON">
   >(initialPayers);
   const payerType =
-    selectedPayers.length === 2 ? PayerType.SHARED : selectedPayers[0];
+    selectedPayers.length === 2 ? "SHARED" : selectedPayers[0];
 
   const togglePayer = (
     value: "FIRST_PERSON" | "SECOND_PERSON",
@@ -74,26 +84,26 @@ export function ExpenseForm({
     <form
       action={saveExpenseAction}
       className="grid gap-2.5"
-      onSubmit={() => window.dispatchEvent(new CustomEvent("app:navigation-start"))}
     >
       <input type="hidden" name="monthId" value={monthId} />
       <input type="hidden" name="returnTo" value={returnTo} />
       <input type="hidden" name="expenseId" value={expense?.id ?? ""} />
+      {expense && <input type="hidden" name="updatedAt" value={expense.updatedAt.toISOString()} />}
       <input type="hidden" name="payerType" value={payerType} />
 
       <div className="grid gap-2.5 sm:grid-cols-2">
         <label className="block sm:col-span-2">
           <span className="mb-1.5 block text-sm font-medium">Namn</span>
-          <input name="name" defaultValue={expense?.name} placeholder="Hyra" disabled={isLocked} required />
+          <input name="name" defaultValue={expense?.name} placeholder="Hyra" maxLength={120} disabled={isLocked} required />
         </label>
 
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium">Belopp</span>
-          <input
+          <AmountInput
             name="amount"
-            inputMode="decimal"
             defaultValue={expense ? formatEditableAmount(expense.amount) : ""}
             placeholder="1200"
+            readOnly={hasPayment}
             disabled={isLocked}
             required
           />
@@ -105,6 +115,7 @@ export function ExpenseForm({
             name="category"
             defaultValue={expense?.category}
             placeholder="Boende"
+            maxLength={50}
             disabled={isLocked}
             required
           />
@@ -112,9 +123,9 @@ export function ExpenseForm({
 
         <label className="block sm:col-span-2">
           <span className="mb-1.5 block text-sm font-medium">Typ</span>
-          <select name="expenseType" defaultValue={expense?.expenseType ?? ExpenseType.ONE_TIME} disabled={isLocked}>
-            <option value={ExpenseType.ONE_TIME}>Engångs</option>
-            <option value={ExpenseType.RECURRING}>Återkommande</option>
+          <select name="expenseType" defaultValue={expense?.expenseType ?? "ONE_TIME"} disabled={isLocked}>
+            <option value="ONE_TIME">Engångs</option>
+            <option value="RECURRING">Återkommande</option>
           </select>
         </label>
 
@@ -124,21 +135,29 @@ export function ExpenseForm({
           </span>
           <select
             name="annualBudgetItemId"
-            defaultValue={expense?.annualBudgetItem?.id ?? ""}
+            defaultValue={goal?.id ?? ""}
             disabled={isLocked}
           >
             <option value="">Ingen årskostnad</option>
+            {archivedGoal ? <option value={goal.id}>{goal.name} (avslutad)</option> : null}
             {annualBudgetOptions.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.name}
               </option>
             ))}
           </select>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--color-muted)]">
-            Beloppet räknas som sparat när utgiften markeras betald.
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-muted)]">
+            {archivedGoal
+              ? "Det tidigare sparmålet är avslutat. Kopplingen finns kvar i historiken."
+              : "Beloppet räknas som sparat när utgiften markeras betald."}
           </p>
         </label>
 
+        {hasPayment && (
+          <p className="text-sm text-[var(--color-muted)] sm:col-span-2">
+            Markera utgiften som obetald innan du ändrar belopp eller betalare. Då tas även sparade Swish-ID:n bort.
+          </p>
+        )}
         <fieldset className="sm:col-span-2">
           <legend className="mb-1.5 text-sm font-medium">Tilldelad</legend>
           <div className="grid grid-cols-2 gap-2">
@@ -150,7 +169,7 @@ export function ExpenseForm({
                   key={option.value}
                   type="button"
                   onClick={() => togglePayer(option.value)}
-                  disabled={isLocked}
+                  disabled={isLocked || hasPayment}
                   aria-pressed={selected}
                   className={`flex min-h-11 items-center justify-between gap-2 rounded-[12px] border px-3 text-left text-sm font-medium transition ${
                     selected
@@ -173,8 +192,10 @@ export function ExpenseForm({
             })}
           </div>
           {selectedPayers.length === 2 ? (
-            <p className="mt-1.5 text-[11px] text-[var(--color-muted)]">
-              Beloppet delas lika mellan båda.
+            <p className="mt-1.5 text-xs text-[var(--color-muted)]">
+              {expense?.payerType === "SHARED" && expense.firstPersonSharePercent != null && expense.firstPersonSharePercent !== 50
+                ? `${memberOptions[0].label} ${expense.firstPersonSharePercent} % · ${memberOptions[1].label} ${100 - expense.firstPersonSharePercent} %`
+                : "Beloppet delas lika mellan båda."}
             </p>
           ) : null}
         </fieldset>

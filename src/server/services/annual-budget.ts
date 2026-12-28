@@ -1,4 +1,5 @@
 import {
+  type Prisma,
   AnnualBudgetRecurrence,
   AnnualSavingMode,
   AnnualSavingEntryType,
@@ -9,26 +10,16 @@ import {
 import { cache } from "react";
 
 import {
+  annualBudgetCurrentMonthKey as stockholmMonthKey,
   calculateAnnualBudget,
   netReservedAmount,
   nextYearlySavingStartMonth,
 } from "@/lib/annual-budget-calculations";
 import { db } from "@/lib/db";
-import { assertMonthEditable } from "@/server/services/access";
+import { annualPlanRelations } from "@/lib/types";
+import { BudgetError, assertMonthEditable } from "@/server/services/access";
 import { syncAutomaticAnnualSavingExpenses } from "@/server/services/annual-saving-expenses";
 import { getHouseholdForUser } from "@/server/services/households";
-
-function stockholmMonthKey(date: Date) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Stockholm",
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(date);
-  const value = (type: "year" | "month") =>
-    parts.find((part) => part.type === type)?.value;
-
-  return `${value("year")}-${value("month")}`;
-}
 
 function nextYearDueMonth(monthKey: string, now: Date) {
   const [year, month] = monthKey.split("-");
@@ -41,69 +32,6 @@ function nextYearDueMonth(monthKey: string, now: Date) {
   return `${nextYear}-${month}`;
 }
 
-async function requireAnnualItemAccess(actorUserId: string, itemId: string) {
-  const item = await db.annualBudgetItem.findFirst({
-    where: {
-      id: itemId,
-      household: {
-        members: {
-          some: {
-            userId: actorUserId,
-          },
-        },
-      },
-    },
-    include: {
-      entries: {
-        orderBy: [
-          { createdAt: "asc" },
-          { id: "asc" },
-        ],
-        include: {
-          sourceExpense: {
-            select: {
-              budgetMonth: {
-                select: {
-                  monthKey: true,
-                },
-              },
-            },
-          },
-        },
-      },
-      savingRates: {
-        orderBy: {
-          startMonth: "asc",
-        },
-      },
-      savingOverrides: {
-        include: {
-          budgetMonth: {
-            select: {
-              monthKey: true,
-            },
-          },
-        },
-      },
-      household: {
-        include: {
-          members: {
-            orderBy: {
-              joinedAt: "asc",
-            },
-          },
-        },
-      },
-    },
-  });
-
-  if (!item) {
-    throw new Error("Årskostnaden hittades inte.");
-  }
-
-  return item;
-}
-
 export async function getAnnualBudgetForUser(
   userId: string,
   now = new Date(),
@@ -114,68 +42,25 @@ export async function getAnnualBudgetForUser(
     return null;
   }
 
-  await db.$transaction(
-    (tx) =>
-      syncAutomaticAnnualSavingExpenses({
-        tx,
-        householdId: household.id,
-        actorUserId: userId,
-        now,
-      }),
-    { maxWait: 5_000, timeout: 20_000 },
-  );
-
-  const items = await db.annualBudgetItem.findMany({
-    where: {
-      householdId: household.id,
-      isArchived: false,
-    },
-    include: {
-      entries: {
-        orderBy: [
-          { createdAt: "asc" },
-          { id: "asc" },
-        ],
-        include: {
-          sourceExpense: {
-            select: {
-              budgetMonth: {
-                select: {
-                  monthKey: true,
-                },
-              },
-            },
-          },
-        },
+  const { items, remainingThisMonth } = await db.$transaction(async (tx) => {
+    const items = await tx.annualBudgetItem.findMany({
+      where: { householdId: household.id, isArchived: false },
+      include: {
+        ...annualPlanRelations,
+        updatedByUser: { select: { name: true } },
       },
-      savingRates: {
-        orderBy: {
-          startMonth: "asc",
-        },
-      },
-      savingOverrides: {
-        include: {
-          budgetMonth: {
-            select: {
-              monthKey: true,
-            },
-          },
-        },
-      },
-      updatedByUser: {
-        select: {
-          name: true,
-        },
-      },
-    },
-    orderBy: [
-      { dueMonth: "asc" },
-      { name: "asc" },
-    ],
-  });
+      orderBy: [{ dueMonth: "asc" }, { name: "asc" }],
+    });
+    const remainingThisMonth = await syncAutomaticAnnualSavingExpenses({
+      tx, householdId: household.id, actorUserId: userId, now, loadedItems: items,
+    });
+    return { items, remainingThisMonth };
+  }, { maxWait: 5_000, timeout: 20_000 });
+  const itemsById = new Map(items.map((item) => [item.id, item]));
   const calculation = calculateAnnualBudget(
     items.map((item) => ({
       ...item,
+      plannedThisMonth: remainingThisMonth.get(item.id),
       entries: item.entries.filter((entry) => {
         if (entry.entryType === AnnualSavingEntryType.WITHDRAWAL) {
           return true;
@@ -212,29 +97,21 @@ export async function getAnnualBudgetForUser(
   return {
     ...calculation,
     contributedThisMonth,
-    remainingRecommendedThisMonth: Math.max(
-      0,
-      calculation.recommendedThisMonth - contributedThisMonth,
-    ),
+    // Paid shares and direct deposits have already reduced each plan.
+    // They cannot pay for an unrelated goal a second time.
+    remainingRecommendedThisMonth: calculation.recommendedThisMonth,
     items: calculation.items.map((calculated) => {
-      const source = items.find((item) => item.id === calculated.id)!;
-      const latestContribution = [...source.entries]
-        .reverse()
-        .find(
-          (entry) =>
-            entry.entryType === AnnualSavingEntryType.CONTRIBUTION &&
-            !entry.sourceExpenseId,
-        );
+      const source = itemsById.get(calculated.id)!;
+      // A withdrawal consumes the previous cycle's manual contributions.
+      // Keep the same (createdAt, id) order as the transactional undo check.
+      const latestManualEntry = [...source.entries].reverse().find((entry) => !entry.sourceExpenseId);
 
       return {
         ...source,
         ...calculated,
         savingRates: source.savingRates,
-        latestContribution: latestContribution
-          ? {
-              id: latestContribution.id,
-              amount: latestContribution.amount,
-            }
+        latestContribution: latestManualEntry?.entryType === AnnualSavingEntryType.CONTRIBUTION
+          ? { id: latestManualEntry.id, amount: latestManualEntry.amount }
           : null,
       };
     }),
@@ -267,6 +144,7 @@ export const getAnnualBudgetOptionsForUser = cache(async (userId: string) => {
 export async function upsertAnnualBudgetItemForUser(input: {
   actorUserId: string;
   itemId?: string | null;
+  expectedUpdatedAt?: string;
   name: string;
   targetAmount: number;
   savingStartMonth: string;
@@ -283,7 +161,7 @@ export async function upsertAnnualBudgetItemForUser(input: {
   const household = await getHouseholdForUser(input.actorUserId);
 
   if (!household) {
-    throw new Error("Du behöver ett hushåll innan du kan skapa en årskostnad.");
+    throw new BudgetError("Du behöver ett hushåll innan du kan skapa en årskostnad.");
   }
 
   const data = {
@@ -331,22 +209,26 @@ export async function upsertAnnualBudgetItemForUser(input: {
     }, { maxWait: 5_000, timeout: 20_000 });
   }
 
-  const item = await requireAnnualItemAccess(
-    input.actorUserId,
-    input.itemId,
-  );
-
-  if (item.isArchived) {
-    throw new Error("En avslutad årskostnad kan inte ändras.");
+  const { itemId, expectedUpdatedAt } = input;
+  if (!expectedUpdatedAt) {
+    throw new BudgetError("Öppna årskostnaden igen innan du sparar ändringarna.");
   }
 
   return db.$transaction(async (tx) => {
-    const updatedItem = await tx.annualBudgetItem.update({
+    // Apply the version check in the write itself so an old form cannot
+    // reset a yearly goal after another member has settled it.
+    const [updatedItem] = await tx.annualBudgetItem.updateManyAndReturn({
       where: {
-        id: item.id,
+        id: itemId,
+        householdId: household.id,
+        isArchived: false,
+        updatedAt: new Date(expectedUpdatedAt),
       },
       data,
     });
+    if (!updatedItem) {
+      throw new BudgetError("Årskostnaden har ändrats eller avslutats. Kontrollera planen igen.");
+    }
     if (
       input.savingMode === AnnualSavingMode.CUSTOM_SCHEDULE &&
       input.initialSavingMonth &&
@@ -355,12 +237,12 @@ export async function upsertAnnualBudgetItemForUser(input: {
       await tx.annualSavingRate.upsert({
         where: {
           annualBudgetItemId_startMonth: {
-            annualBudgetItemId: item.id,
+            annualBudgetItemId: itemId,
             startMonth: input.initialSavingMonth,
           },
         },
         create: {
-          annualBudgetItemId: item.id,
+          annualBudgetItemId: itemId,
           startMonth: input.initialSavingMonth,
           endMonth: input.initialSavingEndMonth ?? null,
           monthlyAmount: input.initialMonthlyAmount,
@@ -375,11 +257,34 @@ export async function upsertAnnualBudgetItemForUser(input: {
     }
     await syncAutomaticAnnualSavingExpenses({
       tx,
-      householdId: item.householdId,
+      householdId: household.id,
       actorUserId: input.actorUserId,
     });
     return updatedItem;
   }, { maxWait: 5_000, timeout: 20_000 });
+}
+
+// Claim the reviewed version and check membership in the same statement.
+// Deposits can be independent. Plan changes must match the displayed version.
+async function claimActiveItem(
+  tx: Prisma.TransactionClient,
+  input: { itemId: string; actorUserId: string; expectedUpdatedAt?: string; dueMonth?: string },
+  changes: { savingMode?: AnnualSavingMode; isArchived?: boolean } = {},
+) {
+  const [item] = await tx.annualBudgetItem.updateManyAndReturn({
+    where: {
+      id: input.itemId,
+      isArchived: false,
+      dueMonth: input.dueMonth,
+      updatedAt: input.expectedUpdatedAt ? new Date(input.expectedUpdatedAt) : undefined,
+      household: { members: { some: { userId: input.actorUserId } } },
+    },
+    data: { updatedByUserId: input.actorUserId, ...changes },
+  });
+  if (!item) {
+    throw new BudgetError("Årskostnaden har ändrats eller avslutats. Kontrollera planen igen.");
+  }
+  return item;
 }
 
 export async function addAnnualContributionForUser(input: {
@@ -387,30 +292,13 @@ export async function addAnnualContributionForUser(input: {
   itemId: string;
   amount: number;
 }) {
-  const item = await requireAnnualItemAccess(
-    input.actorUserId,
-    input.itemId,
-  );
-
-  if (item.isArchived) {
-    throw new Error("Årskostnaden är avslutad.");
-  }
-
   return db.$transaction(async (tx) => {
+    const item = await claimActiveItem(tx, input);
     const entry = await tx.annualSavingEntry.create({
       data: {
         annualBudgetItemId: item.id,
         amount: input.amount,
         entryType: AnnualSavingEntryType.CONTRIBUTION,
-        updatedByUserId: input.actorUserId,
-      },
-    });
-
-    await tx.annualBudgetItem.update({
-      where: {
-        id: item.id,
-      },
-      data: {
         updatedByUserId: input.actorUserId,
       },
     });
@@ -426,28 +314,20 @@ export async function addAnnualContributionForUser(input: {
 }
 
 export async function upsertAnnualSavingRateForUser(input: {
+  expectedUpdatedAt: string;
   actorUserId: string;
   itemId: string;
   startMonth: string;
   endMonth?: string | null;
   monthlyAmount: number;
 }) {
-  const item = await requireAnnualItemAccess(
-    input.actorUserId,
-    input.itemId,
-  );
-
-  if (item.isArchived) {
-    throw new Error("En avslutad årskostnad kan inte ändras.");
-  }
-
-  if (input.startMonth < item.dueMonth && !input.endMonth) {
-    throw new Error(
-      "Ange när det tillfälliga beloppet ska sluta så att målet kan räknas om.",
-    );
-  }
-
   return db.$transaction(async (tx) => {
+    const item = await claimActiveItem(tx, input, { savingMode: AnnualSavingMode.CUSTOM_SCHEDULE });
+    if (input.startMonth < item.dueMonth && !input.endMonth) {
+      throw new BudgetError(
+        "Ange när det tillfälliga beloppet ska sluta så att målet kan räknas om.",
+      );
+    }
     const rate = await tx.annualSavingRate.upsert({
       where: {
         annualBudgetItemId_startMonth: {
@@ -469,15 +349,6 @@ export async function upsertAnnualSavingRateForUser(input: {
       },
     });
 
-    await tx.annualBudgetItem.update({
-      where: {
-        id: item.id,
-      },
-      data: {
-        savingMode: AnnualSavingMode.CUSTOM_SCHEDULE,
-        updatedByUserId: input.actorUserId,
-      },
-    });
     await syncAutomaticAnnualSavingExpenses({
       tx,
       householdId: item.householdId,
@@ -489,16 +360,13 @@ export async function upsertAnnualSavingRateForUser(input: {
 }
 
 export async function deleteAnnualSavingRateForUser(input: {
+  expectedUpdatedAt: string;
   actorUserId: string;
   itemId: string;
   rateId: string;
 }) {
-  const item = await requireAnnualItemAccess(
-    input.actorUserId,
-    input.itemId,
-  );
-
   return db.$transaction(async (tx) => {
+    const item = await claimActiveItem(tx, input);
     const deleted = await tx.annualSavingRate.deleteMany({
       where: {
         id: input.rateId,
@@ -507,7 +375,7 @@ export async function deleteAnnualSavingRateForUser(input: {
     });
 
     if (deleted.count === 0) {
-      throw new Error("Sparsteget hittades inte.");
+      throw new BudgetError("Sparsteget hittades inte.");
     }
 
     await syncAutomaticAnnualSavingExpenses({
@@ -523,49 +391,27 @@ export async function deleteAnnualSavingRateForUser(input: {
 export async function undoLatestAnnualContributionForUser(input: {
   actorUserId: string;
   itemId: string;
+  entryId: string;
 }) {
-  const item = await requireAnnualItemAccess(
-    input.actorUserId,
-    input.itemId,
-  );
-  const latestContribution = await db.annualSavingEntry.findFirst({
-    where: {
-      annualBudgetItemId: item.id,
-      entryType: AnnualSavingEntryType.CONTRIBUTION,
-      sourceExpenseId: null,
-    },
-    orderBy: [
-      { createdAt: "desc" },
-      { id: "desc" },
-    ],
-  });
-
-  if (!latestContribution) {
-    throw new Error("Det finns ingen insättning att ångra.");
-  }
-
   return db.$transaction(async (tx) => {
-    const entry = await tx.annualSavingEntry.delete({
+    const item = await claimActiveItem(tx, input);
+    const latest = await tx.annualSavingEntry.findFirst({
       where: {
-        id: latestContribution.id,
+        annualBudgetItemId: item.id,
+        sourceExpenseId: null,
       },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { id: true, entryType: true },
     });
-
-    await tx.annualBudgetItem.update({
-      where: {
-        id: item.id,
-      },
-      data: {
-        updatedByUserId: input.actorUserId,
-      },
-    });
-
+    if (latest?.entryType !== AnnualSavingEntryType.CONTRIBUTION || latest.id !== input.entryId) {
+      throw new BudgetError("Den senaste insättningen har ändrats. Kontrollera beloppet igen.");
+    }
+    const entry = await tx.annualSavingEntry.delete({ where: { id: latest.id } });
     await syncAutomaticAnnualSavingExpenses({
       tx,
       householdId: item.householdId,
       actorUserId: input.actorUserId,
     });
-
     return entry;
   });
 }
@@ -573,25 +419,13 @@ export async function undoLatestAnnualContributionForUser(input: {
 export async function archiveAnnualBudgetItemForUser(input: {
   actorUserId: string;
   itemId: string;
+  expectedUpdatedAt: string;
 }) {
-  const item = await requireAnnualItemAccess(
-    input.actorUserId,
-    input.itemId,
-  );
-
   return db.$transaction(async (tx) => {
-    const archivedItem = await tx.annualBudgetItem.update({
-      where: {
-        id: item.id,
-      },
-      data: {
-        isArchived: true,
-        updatedByUserId: input.actorUserId,
-      },
-    });
+    const archivedItem = await claimActiveItem(tx, input, { isArchived: true });
     await syncAutomaticAnnualSavingExpenses({
       tx,
-      householdId: item.householdId,
+      householdId: archivedItem.householdId,
       actorUserId: input.actorUserId,
     });
     return archivedItem;
@@ -599,56 +433,49 @@ export async function archiveAnnualBudgetItemForUser(input: {
 }
 
 export async function settleAnnualBudgetItemForUser(input: {
+  expectedUpdatedAt: string;
   actorUserId: string;
   itemId: string;
+  dueMonth: string;
   monthId: string;
   amount: number;
   payerType: PayerType;
 }) {
-  const item = await requireAnnualItemAccess(
-    input.actorUserId,
-    input.itemId,
-  );
-
-  if (item.isArchived) {
-    throw new Error("Årskostnaden är redan avslutad.");
-  }
-
-  const month = await db.budgetMonth.findFirst({
-    where: {
-      id: input.monthId,
-      householdId: item.householdId,
-    },
-  });
-
-  if (!month) {
-    throw new Error("Månaden hittades inte.");
-  }
-
-  assertMonthEditable(month.isLocked);
-
-  if (
-    input.payerType !== PayerType.FIRST_PERSON &&
-    item.household.members.length < 2
-  ) {
-    throw new Error("Den andra personen har inte gått med i hushållet ännu.");
-  }
-
-  const paidAt = new Date();
-  const reservedAmount = netReservedAmount(
-    item.entries.filter((entry) => {
-      if (entry.entryType === AnnualSavingEntryType.WITHDRAWAL) {
-        return true;
-      }
-
-      const contributionMonth =
-        entry.sourceExpense?.budgetMonth.monthKey ??
-        stockholmMonthKey(entry.createdAt);
-      return contributionMonth <= item.dueMonth;
-    }),
-  );
-
   return db.$transaction(async (tx) => {
+    // Bind the form to the displayed cycle, including on a yearly goal.
+    // The second submission cannot consume the next year's savings.
+    await claimActiveItem(tx, input);
+    const item = await tx.annualBudgetItem.findUniqueOrThrow({
+      where: { id: input.itemId },
+      include: {
+        entries: {
+          include: {
+            sourceExpense: { select: { budgetMonth: { select: { monthKey: true } } } },
+          },
+        },
+        household: { select: { _count: { select: { members: true } } } },
+      },
+    });
+    const month = await tx.budgetMonth.findFirst({
+      where: { id: input.monthId, householdId: item.householdId },
+      select: { id: true, isLocked: true },
+    });
+    if (!month) throw new BudgetError("Månaden hittades inte.");
+    assertMonthEditable(month.isLocked);
+    if (input.payerType !== PayerType.FIRST_PERSON && item.household._count.members < 2) {
+      throw new BudgetError("Den andra personen har inte gått med i hushållet ännu.");
+    }
+
+    const paidAt = new Date();
+    const reservedAmount = netReservedAmount(
+      item.entries.filter((entry) => {
+        if (entry.entryType === AnnualSavingEntryType.WITHDRAWAL) return true;
+        const contributionMonth = entry.sourceExpense?.budgetMonth.monthKey ??
+          stockholmMonthKey(entry.createdAt);
+        return contributionMonth <= item.dueMonth;
+      }),
+    );
+
     const expense = await tx.expense.create({
       data: {
         budgetMonthId: month.id,

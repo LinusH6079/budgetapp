@@ -5,12 +5,14 @@ import {
   createBudgetScenarioSchema,
   deleteScenarioExpenseSchema,
   promoteBudgetScenarioSchema,
+  reviewedBudgetScenarioSchema,
   scenarioExpenseSchema,
   scenarioSnapshotSchema,
   updateBudgetScenarioNoteSchema,
   updateBudgetScenarioSchema,
 } from "@/lib/validations";
 import { requireUser } from "@/lib/session";
+import { actionError } from "@/server/services/access";
 import {
   createBudgetScenarioForUser,
   deleteBudgetScenarioForUser,
@@ -25,8 +27,11 @@ import {
 
 import { redirectWithMessage, revalidateBudgetPaths } from "./shared";
 
-function actionError(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
+function reviewedScenario(formData: FormData) {
+  return {
+    scenarioId: formData.get("scenarioId"),
+    expectedUpdatedAt: formData.get("expectedUpdatedAt"),
+  };
 }
 
 export async function createBudgetScenarioAction(formData: FormData) {
@@ -70,11 +75,11 @@ export async function duplicateBudgetScenarioAction(formData: FormData) {
 
 export async function deleteBudgetScenarioAction(formData: FormData) {
   const user = await requireUser();
-  const parsed = budgetScenarioIdSchema.safeParse({ scenarioId: formData.get("scenarioId") });
+  const parsed = reviewedBudgetScenarioSchema.safeParse(reviewedScenario(formData));
   const returnTo = String(formData.get("returnTo") || "/app/playground");
   if (!parsed.success) redirectWithMessage(returnTo, "error", "Ogiltig testbudget.");
   try {
-    await deleteBudgetScenarioForUser(user.id, parsed.data.scenarioId);
+    await deleteBudgetScenarioForUser({ actorUserId: user.id, ...parsed.data });
   } catch (error) {
     redirectWithMessage(returnTo, "error", actionError(error, "Kunde inte ta bort testbudgeten."));
   }
@@ -85,10 +90,10 @@ export async function deleteBudgetScenarioAction(formData: FormData) {
 export async function renameBudgetScenarioAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app/playground");
-  const parsed = updateBudgetScenarioSchema.safeParse({ scenarioId: formData.get("scenarioId"), name: formData.get("name") });
+  const parsed = updateBudgetScenarioSchema.safeParse({ ...reviewedScenario(formData), name: formData.get("name") });
   if (!parsed.success) redirectWithMessage(returnTo, "error", parsed.error.issues[0]?.message ?? "Ogiltigt namn.");
   try {
-    await renameBudgetScenarioForUser({ actorUserId: user.id, scenarioId: parsed.data.scenarioId, name: parsed.data.name });
+    await renameBudgetScenarioForUser({ actorUserId: user.id, ...parsed.data });
   } catch (error) {
     redirectWithMessage(returnTo, "error", actionError(error, "Kunde inte byta namn."));
   }
@@ -99,10 +104,10 @@ export async function renameBudgetScenarioAction(formData: FormData) {
 export async function updateBudgetScenarioNoteAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app/playground");
-  const parsed = updateBudgetScenarioNoteSchema.safeParse({ scenarioId: formData.get("scenarioId"), note: formData.get("note") });
+  const parsed = updateBudgetScenarioNoteSchema.safeParse({ ...reviewedScenario(formData), note: formData.get("note") });
   if (!parsed.success) redirectWithMessage(returnTo, "error", parsed.error.issues[0]?.message ?? "Ogiltig anteckning.");
   try {
-    await updateBudgetScenarioNoteForUser({ actorUserId: user.id, scenarioId: parsed.data.scenarioId, note: parsed.data.note });
+    await updateBudgetScenarioNoteForUser({ actorUserId: user.id, ...parsed.data });
   } catch (error) {
     redirectWithMessage(returnTo, "error", actionError(error, "Kunde inte spara anteckningen."));
   }
@@ -114,13 +119,14 @@ export async function updateScenarioSnapshotAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app/playground");
   const parsed = scenarioSnapshotSchema.safeParse({
-    scenarioId: formData.get("scenarioId"), userId: formData.get("userId"),
+    ...reviewedScenario(formData), userId: formData.get("userId"),
     incomeAmount: formData.get("incomeAmount"), carryOverAmount: formData.get("carryOverAmount"),
   });
   if (!parsed.success) redirectWithMessage(returnTo, "error", parsed.error.issues[0]?.message ?? "Ogiltiga belopp.");
   try {
     await updateScenarioSnapshotForUser({
       actorUserId: user.id, scenarioId: parsed.data.scenarioId, targetUserId: parsed.data.userId,
+      expectedUpdatedAt: parsed.data.expectedUpdatedAt || null,
       incomeAmount: parsed.data.incomeAmount, carryOverAmount: parsed.data.carryOverAmount,
     });
   } catch (error) {
@@ -135,13 +141,16 @@ export async function saveScenarioExpenseAction(formData: FormData) {
   const returnTo = String(formData.get("returnTo") || "/app/playground");
   const parsed = scenarioExpenseSchema.safeParse({
     scenarioId: formData.get("scenarioId"), expenseId: formData.get("expenseId"), name: formData.get("name"),
+    expectedUpdatedAt: formData.get("expectedUpdatedAt") ?? undefined,
     amount: formData.get("amount"), category: formData.get("category"), expenseType: formData.get("expenseType"), payerType: formData.get("payerType"),
   });
   if (!parsed.success) redirectWithMessage(returnTo, "error", parsed.error.issues[0]?.message ?? "Ogiltig utgift.");
   try {
-    await upsertScenarioExpenseForUser({ actorUserId: user.id, scenarioId: parsed.data.scenarioId, expenseId: parsed.data.expenseId || null,
-      name: parsed.data.name, amount: parsed.data.amount, category: parsed.data.category,
-      expenseType: parsed.data.expenseType, payerType: parsed.data.payerType });
+    await upsertScenarioExpenseForUser({
+      actorUserId: user.id,
+      ...parsed.data,
+      expenseId: parsed.data.expenseId || null,
+    });
   } catch (error) {
     redirectWithMessage(returnTo, "error", actionError(error, "Kunde inte spara utgiften."));
   }
@@ -152,10 +161,10 @@ export async function saveScenarioExpenseAction(formData: FormData) {
 export async function deleteScenarioExpenseAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app/playground");
-  const parsed = deleteScenarioExpenseSchema.safeParse({ scenarioId: formData.get("scenarioId"), expenseId: formData.get("expenseId") });
+  const parsed = deleteScenarioExpenseSchema.safeParse({ ...reviewedScenario(formData), expenseId: formData.get("expenseId") });
   if (!parsed.success) redirectWithMessage(returnTo, "error", "Ogiltig utgift.");
   try {
-    await deleteScenarioExpenseForUser({ actorUserId: user.id, scenarioId: parsed.data.scenarioId, expenseId: parsed.data.expenseId });
+    await deleteScenarioExpenseForUser({ actorUserId: user.id, ...parsed.data });
   } catch (error) {
     redirectWithMessage(returnTo, "error", actionError(error, "Kunde inte ta bort utgiften."));
   }
@@ -166,10 +175,10 @@ export async function deleteScenarioExpenseAction(formData: FormData) {
 export async function promoteBudgetScenarioAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app/playground");
-  const parsed = promoteBudgetScenarioSchema.safeParse({ scenarioId: formData.get("scenarioId"), targetMonthKey: formData.get("targetMonthKey") });
+  const parsed = promoteBudgetScenarioSchema.safeParse({ ...reviewedScenario(formData), targetMonthKey: formData.get("targetMonthKey") });
   if (!parsed.success) redirectWithMessage(returnTo, "error", parsed.error.issues[0]?.message ?? "Ogiltig månad.");
   try {
-    await promoteBudgetScenarioForUser({ actorUserId: user.id, scenarioId: parsed.data.scenarioId, targetMonthKey: parsed.data.targetMonthKey });
+    await promoteBudgetScenarioForUser({ actorUserId: user.id, ...parsed.data });
   } catch (error) {
     redirectWithMessage(returnTo, "error", actionError(error, "Kunde inte skapa månaden."));
   }

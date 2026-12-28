@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { AmountInput } from "@/components/amount-input";
 import { FormStatusButton } from "@/components/form-status-button";
 import { formatEditableAmount } from "@/lib/money";
 import { saveAnnualBudgetItemAction } from "@/server/actions/annual-budget-actions";
@@ -11,6 +12,7 @@ type AnnualBudgetFormProps = {
   defaultStartMonth: string;
   item?: {
     id: string;
+    updatedAt: string;
     name: string;
     targetAmount: number;
     savingStartMonth: string | null;
@@ -53,8 +55,9 @@ export function AnnualBudgetForm({
   const secondPersonName = memberOptions[1]?.label ?? "Person 2";
 
   return (
-    <form action={saveAnnualBudgetItemAction} className="grid gap-3">
+    <form action={saveAnnualBudgetItemAction} className="grid grid-cols-1 gap-3">
       <input type="hidden" name="itemId" value={item?.id ?? ""} />
+      {item ? <input type="hidden" name="expectedUpdatedAt" value={item.updatedAt} /> : null}
 
       <label className="block">
         <span className="mb-1.5 block text-sm font-medium">Namn</span>
@@ -66,15 +69,20 @@ export function AnnualBudgetForm({
         />
       </label>
 
-      <div className="rounded-[16px] border border-[var(--color-line)] bg-white/[0.025] p-3">
+      <div className="min-w-0 rounded-[16px] border border-[var(--color-line)] bg-white/[0.025] p-3">
         <input
           type="hidden"
           name="firstPersonSharePercent"
           value={100 - secondPersonShare}
         />
-        <div className="flex items-center justify-between gap-3 text-xs font-medium">
-          <span className="min-w-0 truncate">{firstPersonName} {100 - secondPersonShare}%</span>
-          <span className="min-w-0 truncate text-right">{secondPersonName} {secondPersonShare}%</span>
+        {!memberOptions[1] ? (
+          <p className="mb-3 text-sm text-[var(--color-muted)]">
+            Du sparar hela beloppet själv. Fördelningen nedan gäller när ni är två i hushållet.
+          </p>
+        ) : null}
+        <div className="grid grid-cols-2 gap-2 text-xs font-medium">
+          <span>{firstPersonName} <strong>{100 - secondPersonShare}%</strong></span>
+          <span className="text-right">{secondPersonName} <strong>{secondPersonShare}%</strong></span>
         </div>
         <input
           type="range"
@@ -84,21 +92,22 @@ export function AnnualBudgetForm({
           value={secondPersonShare}
           onChange={(event) => setSecondPersonShare(Number(event.target.value))}
           aria-label={`Fördelning mellan ${firstPersonName} och ${secondPersonName}`}
+          aria-valuetext={`${firstPersonName} ${100 - secondPersonShare} %, ${secondPersonName} ${secondPersonShare} %`}
           className="mt-3 h-2 w-full cursor-pointer touch-manipulation"
           style={{ accentColor: "var(--color-accent-strong)" }}
         />
-        <div className="mt-1.5 flex justify-between text-[9px] text-[var(--color-muted)]">
-          <span>100% {firstPersonName}</span>
+        <div className="mt-1.5 flex justify-between text-xs text-[var(--color-muted)]" aria-hidden="true">
+          <span>100%</span>
           <span>50/50</span>
-          <span>100% {secondPersonName}</span>
+          <span>100%</span>
         </div>
       </div>
 
       <label className="block">
         <span className="mb-1.5 block text-sm font-medium">Målbelopp</span>
-        <input
+        <AmountInput
           name="targetAmount"
-          inputMode="decimal"
+          positive
           defaultValue={item ? formatEditableAmount(item.targetAmount) : ""}
           placeholder="8000"
           required
@@ -159,7 +168,7 @@ export function AnnualBudgetForm({
         />
         <span className="min-w-0 flex-1 overflow-hidden">
           <span className="block text-xs font-medium">Endast en månad</span>
-          <span className="mt-0.5 block break-words text-[10px] leading-relaxed text-[var(--color-muted)]">
+          <span className="mt-0.5 block break-words text-xs leading-relaxed text-[var(--color-muted)]">
             Hela beloppet läggs i den valda budgetmånaden.
           </span>
         </span>
@@ -187,9 +196,9 @@ export function AnnualBudgetForm({
       {savingMode === "CUSTOM_SCHEDULE" && !item ? (
         <div className="rounded-[16px] border border-[var(--color-line)] bg-white/[0.025] p-3">
           <p className="text-xs font-semibold">Tillfälligt månadsbelopp</p>
-          <div className="mt-2 grid grid-cols-2 gap-2.5">
+          <div className="mt-2 grid grid-cols-1 gap-2.5 min-[440px]:grid-cols-2">
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[var(--color-muted)]">
+              <span className="mb-1.5 block text-xs text-[var(--color-muted)]">
                 Från månad
               </span>
               <input
@@ -200,7 +209,7 @@ export function AnnualBudgetForm({
               />
             </label>
             <label className="block">
-              <span className="mb-1.5 block text-[11px] text-[var(--color-muted)]">
+              <span className="mb-1.5 block text-xs text-[var(--color-muted)]">
                 Till och med
               </span>
               <input
@@ -209,25 +218,25 @@ export function AnnualBudgetForm({
                 required
               />
             </label>
-            <label className="col-span-2 block">
-              <span className="mb-1.5 block text-[11px] text-[var(--color-muted)]">
+            <label className="block min-[440px]:col-span-2">
+              <span className="mb-1.5 block text-xs text-[var(--color-muted)]">
                 Belopp per månad
               </span>
-              <input
+              <AmountInput
                 name="initialMonthlyAmount"
-                inputMode="decimal"
+                positive
                 placeholder="3000"
                 required
               />
             </label>
           </div>
-          <p className="mt-2 text-[10px] leading-relaxed text-[var(--color-muted)]">
+          <p className="mt-2 text-xs leading-relaxed text-[var(--color-muted)]">
             Efter slutmånaden räknar appen automatiskt om takten så att målet
             fortfarande nås vid milstolpen. Fler perioder kan läggas till senare.
           </p>
         </div>
       ) : savingMode === "TARGET_BY_DATE" ? (
-        <p className="text-[11px] leading-relaxed text-[var(--color-muted)]">
+        <p className="text-xs leading-relaxed text-[var(--color-muted)]">
           {singleMonthOnly
             ? "Hela målbeloppet rekommenderas i den valda månaden."
             : "Första och sista sparmånaden räknas med. Augusti till oktober ger alltså tre sparmånader."}

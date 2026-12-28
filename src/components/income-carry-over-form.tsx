@@ -1,3 +1,4 @@
+import { AmountInput } from "@/components/amount-input";
 import { FormStatusButton } from "@/components/form-status-button";
 import { formatEditableAmount, formatCurrency } from "@/lib/money";
 import { updateSnapshotAction } from "@/server/actions/month-actions";
@@ -10,13 +11,10 @@ type IncomeCarryOverFormProps = {
     userId: string;
     incomeAmount: number;
     carryOverAmount: number;
-    updatedAt: Date;
+    updatedAt: Date | null;
     user: {
       name: string;
     };
-    updatedByUser: {
-      name: string;
-    } | null;
   }>;
 };
 
@@ -35,8 +33,9 @@ export function IncomeCarryOverForm({
 
       <div className="mt-4 grid gap-3 lg:grid-cols-2">
         {personSnapshots.map((snapshot) => (
-          <form key={snapshot.userId} action={updateSnapshotAction} className="surface-card px-4 py-4">
+          <form key={snapshot.userId + (snapshot.updatedAt?.toISOString() ?? "")} action={updateSnapshotAction} className="surface-card px-4 py-4">
             <input type="hidden" name="monthId" value={monthId} />
+            <input type="hidden" name="updatedAt" value={snapshot.updatedAt?.toISOString() ?? ""} />
             <input type="hidden" name="userId" value={snapshot.userId} />
             <input type="hidden" name="returnTo" value={returnTo} />
 
@@ -44,7 +43,9 @@ export function IncomeCarryOverForm({
               <div>
                 <h3 className="font-semibold">{snapshot.user.name}</h3>
                 <p className="mt-1 text-[13px] text-[var(--color-muted)]">
-                  {snapshot.updatedAt.toLocaleDateString("sv-SE")}
+                  {snapshot.updatedAt
+                    ? `Uppdaterad ${snapshot.updatedAt.toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" })}`
+                    : "Inga belopp sparade"}
                 </p>
               </div>
             </div>
@@ -52,19 +53,17 @@ export function IncomeCarryOverForm({
             <div className="mt-4 grid gap-3">
               <label className="block">
                 <span className="mb-2 block text-sm font-medium">Inkomst</span>
-                <input
+                <AmountInput
                   name="incomeAmount"
                   defaultValue={formatEditableAmount(snapshot.incomeAmount)}
-                  inputMode="decimal"
                   disabled={isLocked}
                 />
               </label>
               <label className="block">
                 <span className="mb-2 block text-sm font-medium">Saldo in</span>
-                <input
+                <AmountInput
                   name="carryOverAmount"
                   defaultValue={formatEditableAmount(snapshot.carryOverAmount)}
-                  inputMode="decimal"
                   disabled={isLocked}
                 />
               </label>

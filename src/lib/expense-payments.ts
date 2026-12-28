@@ -1,0 +1,114 @@
+import type { PersonSlot } from "@/lib/budget-calculations";
+
+export type PaymentTarget = PersonSlot | "FULL";
+
+export type PaymentStatus = {
+  isPaid: boolean;
+  paidAt: Date | null;
+  firstPersonPaidAt: Date | null;
+  secondPersonPaidAt: Date | null;
+  swishId: string | null;
+};
+
+type PaymentChange = {
+  target: PaymentTarget;
+  paid: boolean;
+  at: Date;
+};
+
+export type PaymentQueue = {
+  confirmed: PaymentStatus;
+  // The first change is in flight. Only explicit clicks belong in this queue.
+  changes: PaymentChange[];
+};
+
+export function isTargetPaid(status: PaymentStatus, target: PaymentTarget) {
+  // Older shared expenses can be paid without individual timestamps.
+  if (target === "FULL" || status.isPaid) return status.isPaid;
+  return Boolean(target === "FIRST_PERSON" ? status.firstPersonPaidAt : status.secondPersonPaidAt);
+}
+
+// An undo applies to the specific payment the user saw. The partner's
+// timestamp can change independently and must not invalidate this one.
+export function paymentTimestamp(status: PaymentStatus, target: PaymentTarget) {
+  const paidAt = target === "FULL" ? status.paidAt
+    : target === "FIRST_PERSON" ? status.firstPersonPaidAt : status.secondPersonPaidAt;
+  return (paidAt ?? (status.isPaid ? status.paidAt : null))?.toISOString() ?? null;
+}
+
+export function queuePaymentToggle(
+  queue: PaymentQueue,
+  target: PaymentTarget,
+  at: Date,
+): PaymentQueue {
+  const { confirmed, changes } = queue;
+  const [inFlight, ...waiting] = changes;
+
+  // Two further taps on the same part cancel each other before it is sent.
+  if (waiting.some((change) => change.target === target)) {
+    return { confirmed, changes: [inFlight, ...waiting.filter((change) => change.target !== target)] };
+  }
+
+  const wasPaid = inFlight?.target === target ? inFlight.paid : isTargetPaid(confirmed, target);
+  return { confirmed, changes: [...changes, { target, paid: !wasPaid, at }] };
+}
+
+export function confirmPayment(
+  queue: PaymentQueue,
+  confirmed: PaymentStatus,
+  changed: boolean,
+): PaymentQueue & { needsReview?: boolean } {
+  const [submitted, ...waiting] = queue.changes;
+  let needsReview = false;
+  const changes = waiting.filter((change) => {
+    if (change.paid === isTargetPaid(confirmed, change.target)) return false;
+
+    // Only a write we just made can authorize its queued inverse. A replay
+    // may have found someone else's payment or lost the original response.
+    // An undo of the other share is bound to the date the user reviewed.
+    const safe = change.target === submitted.target
+      ? changed
+      : change.paid || paymentTimestamp(queue.confirmed, change.target) === paymentTimestamp(confirmed, change.target);
+    if (!safe) needsReview = true;
+    return safe;
+  });
+  return needsReview ? { confirmed, changes, needsReview } : { confirmed, changes };
+}
+
+export function projectedPayment({ confirmed, changes }: PaymentQueue): PaymentStatus {
+  return changes.reduce<PaymentStatus>((status, { target, paid, at }) => {
+    const nextPaidAt = paid ? at : null;
+    if (target === "FULL") {
+      return { ...status, isPaid: paid, paidAt: nextPaidAt, swishId: paid ? status.swishId : null };
+    }
+
+    const legacy = status.isPaid ? status.paidAt ?? at : null;
+    const first = target === "FIRST_PERSON" ? nextPaidAt : status.firstPersonPaidAt ?? legacy;
+    const second = target === "SECOND_PERSON" ? nextPaidAt : status.secondPersonPaidAt ?? legacy;
+    const isPaid = Boolean(first && second);
+    return {
+      isPaid,
+      paidAt: isPaid ? at : null,
+      firstPersonPaidAt: first,
+      secondPersonPaidAt: second,
+      swishId: null,
+    };
+  }, confirmed);
+}
+
+export type PaymentOverride = {
+  status: PaymentStatus;
+  pending: boolean;
+  sourceUpdatedAt: number;
+};
+
+export function applyPaymentOverride<T extends PaymentStatus & { updatedAt: Date }>(
+  expense: T,
+  override?: PaymentOverride,
+): T {
+  if (!override || (!override.pending && expense.updatedAt.getTime() !== override.sourceUpdatedAt)) {
+    return expense;
+  }
+  const { isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt, swishId } = override.status;
+  return { ...expense, isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt, swishId };
+}

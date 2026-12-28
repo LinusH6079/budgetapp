@@ -1,18 +1,12 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import {
-  Home,
-  Landmark,
-  LogOut,
-  MoreHorizontal,
-  WalletCards,
-} from "lucide-react";
+import { Beaker, House, Landmark, LogOut, MoreHorizontal, Settings2, WalletCards, PiggyBank } from "lucide-react";
 
+import { Brand } from "@/components/brand";
 import { FormStatusButton } from "@/components/form-status-button";
-import { NavigationProgress } from "@/components/navigation-progress";
 import { PendingLink } from "@/components/pending-link";
-import { formatMonthLabel } from "@/lib/date";
+import { formatMonthLabel, isMonthKey } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { logoutAction } from "@/server/actions/auth-actions";
 
@@ -22,186 +16,130 @@ type AppShellProps = {
   householdName?: string | null;
 };
 
-const desktopNavItems = [
-  { href: "/app", label: "Översikt", icon: Home },
+const navigation = [
+  { href: "/app", label: "Översikt", icon: House },
   { href: "/app/months", label: "Månader", icon: WalletCards },
-  { href: "/app/annual", label: "Årsbudget", icon: Landmark },
+  { href: "/app/annual", label: "Årsbudget", icon: PiggyBank },
   { href: "/app/more", label: "Mer", icon: MoreHorizontal },
 ];
 
-function getMonthKeyFromPath(pathname: string) {
-  const match = pathname.match(/^\/app\/months\/([^/?#]+)/);
-  return match?.[1] ?? null;
-}
+const tools = [
+  { href: "/app/playground", label: "Playground", icon: Beaker },
+  { href: "/app/loans", label: "Lån & finansiering", icon: Landmark },
+  { href: "/app/household", label: "Hushåll", icon: Settings2 },
+];
 
-function getPageTitle(pathname: string, householdName?: string | null) {
+function getPageTitle(pathname: string) {
   if (pathname.startsWith("/app/months/")) {
-    const monthKey = getMonthKeyFromPath(pathname);
-    return monthKey ? formatMonthLabel(monthKey) : "Månad";
+    const key = pathname.split("/")[3];
+    if (!isMonthKey(key)) return "Månad";
+    const label = formatMonthLabel(key);
+    return label[0].toLocaleUpperCase("sv-SE") + label.slice(1);
   }
-
-  if (pathname.startsWith("/app/months")) {
-    return "Månader";
-  }
-
-  if (pathname.startsWith("/app/household")) {
-    return "Hushåll";
-  }
-
-  if (pathname.startsWith("/app/loans")) {
-    return "Lån & finansiering";
-  }
-
-  if (pathname.startsWith("/app/playground")) {
-    return "Playground";
-  }
-
-  if (pathname.startsWith("/app/more")) {
-    return "Mer";
-  }
-
-  if (pathname.startsWith("/app/annual")) {
-    return "Årsbudget";
-  }
-
-  return householdName || "Översikt";
+  return [...navigation, ...tools].find(({ href }) =>
+    pathname === href || (href !== "/app" && pathname.startsWith(href + "/")),
+  )?.label ?? "Översikt";
 }
 
 export function AppShell({ children, userName, householdName }: AppShellProps) {
   const pathname = usePathname();
-  const pageTitle = getPageTitle(pathname, householdName);
+  const pageTitle = getPageTitle(pathname);
+  const isActive = (href: string) =>
+    pathname === href || (href !== "/app" && pathname.startsWith(href + "/"));
+  const inTools = tools.some(({ href }) => isActive(href));
+  // The index is read-only and inexpensive. Warm this one frequent next step
+  // from the dashboard without requesting the data for every budget month.
+  const warmMonthIndex = (href: string) =>
+    Boolean(householdName) && pathname === "/app" && href === "/app/months";
 
-  const mobileNavItems = [
-    {
-      href: "/app",
-      label: "Översikt",
-      icon: Home,
-      isActive: pathname === "/app",
-    },
-    {
-      href: "/app/months",
-      label: "Månader",
-      icon: WalletCards,
-      isActive: pathname.startsWith("/app/months"),
-    },
-    {
-      href: "/app/annual",
-      label: "Årsbudget",
-      icon: Landmark,
-      isActive: pathname.startsWith("/app/annual"),
-    },
-    {
-      href: "/app/more",
-      label: "Mer",
-      icon: MoreHorizontal,
-      isActive:
-        pathname.startsWith("/app/more") ||
-        pathname.startsWith("/app/household") ||
-        pathname.startsWith("/app/loans") ||
-        pathname.startsWith("/app/playground"),
-    },
-  ];
-
-  const sidebar = (
-    <aside className="flex h-full flex-col rounded-[26px] border border-[var(--color-line)] bg-[var(--color-panel)] p-4">
-      <div className="border-b border-[var(--color-line)] px-1 pb-4">
-        <p className="text-[11px] uppercase tracking-[0.28em] text-[var(--color-muted)]">Budgetkompis</p>
-        <h1 className="mt-3 text-xl font-semibold tracking-[-0.04em]">{householdName || "Hushåll"}</h1>
-        <p className="muted mt-1">{userName}</p>
-      </div>
-
-      <nav className="mt-5 flex flex-col gap-1.5">
-        {desktopNavItems.map((item) => {
-          const isActive =
-            item.href === "/app"
-              ? pathname === "/app"
-              : item.href === "/app/more"
-                ? pathname.startsWith("/app/more") ||
-                  pathname.startsWith("/app/household") ||
-                  pathname.startsWith("/app/loans")
-                : pathname === item.href || pathname.startsWith(`${item.href}/`);
-
-          return (
-            <PendingLink
-              key={item.href}
-              href={item.href}
-              prefetch
-              className={cn(
-                "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition",
-                isActive
-                  ? "bg-[var(--color-accent-soft)] text-[var(--color-ink)]"
-                  : "text-[var(--color-muted)] hover:bg-white/4 hover:text-[var(--color-ink)]",
-              )}
-            >
-              <item.icon className="h-4 w-4" />
-              {item.label}
-            </PendingLink>
-          );
-        })}
-      </nav>
-
-      <div className="mt-auto pt-6">
-        <form action={logoutAction}>
-          <FormStatusButton className="action-secondary w-full justify-center" pendingLabel="Loggar ut...">
-            Logga ut
-          </FormStatusButton>
-        </form>
-      </div>
-    </aside>
-  );
+  function desktopLink(item: (typeof navigation)[number]) {
+    const active = isActive(item.href);
+    return (
+      <PendingLink
+        key={item.href}
+        href={item.href}
+        prefetch={warmMonthIndex(item.href)}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "flex min-h-11 items-center gap-3 rounded-xl px-3 text-[15px] font-medium",
+          active
+            ? "bg-white/[0.075] text-[var(--color-ink)]"
+            : "text-[var(--color-muted)] hover:bg-white/4 hover:text-[var(--color-ink)]",
+        )}
+      >
+        <item.icon className={cn("h-[18px] w-[18px]", active && "text-[var(--color-mint)]")} aria-hidden />
+        {item.label}
+      </PendingLink>
+    );
+  }
 
   return (
-    <div className="min-h-screen">
-      <NavigationProgress />
-      <div className="lg:hidden">
-        <header className="mobile-top-chrome sticky top-0 z-40 border-b border-[var(--color-line)] px-4 py-3.5 backdrop-blur">
-          <div className="mx-auto flex max-w-[680px] items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[11px] uppercase tracking-[0.28em] text-[var(--color-muted)]">
-                {householdName || "Budgetkompis"}
-              </p>
-              <p className="mt-1 truncate text-base font-semibold capitalize">{pageTitle}</p>
-            </div>
-
-            <form action={logoutAction}>
-              <FormStatusButton
-                className="icon-action-button"
-                pendingLabel=""
-                aria-label="Logga ut"
-                title="Logga ut"
-              >
-                <LogOut className="h-4 w-4" />
-              </FormStatusButton>
-            </form>
+    <div className="min-h-dvh">
+      <a href="#innehall" className="skip-link action-button action-primary">Till innehållet</a>
+      <header className="mobile-top-chrome sticky top-0 z-40 border-b border-[var(--color-line)] px-4 pb-2.5 pt-[calc(env(safe-area-inset-top)+0.625rem)] lg:hidden">
+        <div className="mx-auto flex max-w-[680px] items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="truncate text-xs text-[var(--color-muted)]">{householdName || "Budgetkompis"}</p>
+            <h1 className="text-lg font-semibold leading-tight tracking-tight">{pageTitle}</h1>
           </div>
-        </header>
+          <form action={logoutAction}>
+            <FormStatusButton className="icon-action-button" pendingLabel="" aria-label="Logga ut" title="Logga ut">
+              <LogOut className="h-[18px] w-[18px]" />
+            </FormStatusButton>
+          </form>
+        </div>
+      </header>
 
-        <nav className="mobile-bottom-nav mobile-bottom-chrome fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-line)] px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-2 backdrop-blur">
-          <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
-            {mobileNavItems.map((item) => (
+      <nav aria-label="Huvudmeny" className="mobile-bottom-nav mobile-bottom-chrome fixed inset-x-0 bottom-0 z-40 border-t border-[var(--color-line)] px-3 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-1.5 lg:hidden">
+        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+          {navigation.map((item) => {
+            const active = isActive(item.href) || (item.href === "/app/more" && inTools);
+            return (
               <PendingLink
                 key={item.href}
                 href={item.href}
-                prefetch
+                prefetch={warmMonthIndex(item.href)}
+                aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-2xl text-[11px] font-medium transition",
-                  item.isActive
-                    ? "bg-[var(--color-accent-soft)] text-[var(--color-ink)]"
-                    : "text-[var(--color-muted)] hover:text-[var(--color-ink)]",
+                  "flex min-h-14 flex-col items-center justify-center gap-1 rounded-2xl text-xs font-medium",
+                  active ? "bg-white/[0.075] text-[var(--color-ink)]" : "text-[var(--color-muted)]",
                 )}
               >
-                <item.icon className="h-4 w-4" />
-                <span>{item.label}</span>
+                <item.icon className={cn("h-5 w-5", active && "text-[var(--color-mint)]")} aria-hidden />
+                {item.label}
               </PendingLink>
-            ))}
-          </div>
+            );
+          })}
+        </div>
+      </nav>
+
+      <aside className="fixed inset-y-0 left-0 hidden w-[268px] flex-col overflow-y-auto border-r border-[var(--color-line)] bg-[var(--color-surface-strong)] px-4 py-6 lg:flex">
+        <div className="px-2"><Brand /></div>
+        <nav className="mt-9 grid gap-1" aria-label="Huvudmeny">
+          {navigation.map(desktopLink)}
         </nav>
-      </div>
+        <nav className="mt-6 grid gap-1 border-t border-[var(--color-line)] pt-6" aria-label="Genvägar">
+          <p className="eyebrow-label mb-2 px-3">Genvägar</p>
+          {tools.map(desktopLink)}
+        </nav>
+        <div className="mt-auto pt-8">
+          <div className="flex items-center gap-3 border-t border-[var(--color-line)] px-2 pt-5">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold">{householdName || "Mitt hushåll"}</p>
+              <p className="mt-1 truncate text-sm text-[var(--color-muted)]">{userName}</p>
+            </div>
+            <form action={logoutAction}>
+              <FormStatusButton className="icon-action-button" pendingLabel="" title="Logga ut" aria-label="Logga ut">
+                <LogOut className="h-[18px] w-[18px]" />
+              </FormStatusButton>
+            </form>
+          </div>
+        </div>
+      </aside>
 
-      <div className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:block lg:w-[288px] lg:p-5">{sidebar}</div>
-
-      <div className="min-w-0 lg:pl-[288px]">
-        <main className="mx-auto flex w-full min-w-0 max-w-[960px] flex-col gap-4 px-4 pb-28 pt-4 sm:px-5 lg:px-8 lg:py-8">
+      <div className="min-w-0 lg:pl-[268px]">
+        <main id="innehall" tabIndex={-1} className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-4 px-3 pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-4 sm:px-5 lg:px-8 lg:py-8">
+          <h1 className="mb-1 hidden text-[1.8rem] font-semibold tracking-[-0.04em] lg:block">{pageTitle}</h1>
           {children}
         </main>
       </div>

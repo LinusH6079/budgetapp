@@ -41,6 +41,9 @@ describe("annual budget calculations", () => {
     };
     const firstPaidAt = new Date("2026-09-01T12:00:00Z");
     const secondPaidAt = new Date("2026-09-02T12:00:00Z");
+    expect(expenseAnnualContributionAmount({
+      ...base, isPaid: true, firstPersonPaidAt: firstPaidAt, secondPersonPaidAt: null,
+    })).toBe(10_001);
 
     expect(
       expenseAnnualContributionAmount({

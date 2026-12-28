@@ -1,0 +1,1129 @@
+{
+  "runDate": "2026-12-28",
+  "baselineCommit": "335d2f2",
+  "environment": {
+    "chrome": "159.0.8154.113",
+    "postgres": "17.12",
+    "axe": "4.14.1",
+    "desktop": [
+      1366,
+      900
+    ],
+    "mobile": [
+      375,
+      812
+    ],
+    "mobileCPUThrottle": 4,
+    "mobileLatencyMs": 50,
+    "mobileDownMbps": 8,
+    "mobileUpMbps": 1.5,
+    "deviceScaleFactor": 1
+  },
+  "samples": {
+    "directDocument": 7,
+    "page": 5,
+    "navigation": 5
+  },
+  "description": "Local production build. Page and navigation medians, plus the five individual LCP observations. Direct HTTP medians use seven independent requests after warm-up. SQL counts per document exclude transaction control and monitoring. See PROGRESS.md for the method.",
+  "before": {
+    "direct": {
+      "loans": {
+        "httpMs": 30.2,
+        "htmlBytes": 136460,
+        "passwordHashFieldCount": 0,
+        "sql": 20,
+        "writes": 4,
+        "meanSqlMs": 0.49
+      },
+      "annual": {
+        "httpMs": 31.9,
+        "htmlBytes": 72277,
+        "passwordHashFieldCount": 0,
+        "sql": 29,
+        "writes": 12,
+        "meanSqlMs": 0.66
+      },
+      "home": {
+        "httpMs": 35.3,
+        "htmlBytes": 43604,
+        "passwordHashFieldCount": 0,
+        "sql": 47,
+        "writes": 12,
+        "meanSqlMs": 0.98
+      },
+      "months": {
+        "httpMs": 17.3,
+        "htmlBytes": 62027,
+        "passwordHashFieldCount": 0,
+        "sql": 5,
+        "writes": 0,
+        "meanSqlMs": 0.1
+      },
+      "summary": {
+        "httpMs": 28.1,
+        "htmlBytes": 173276,
+        "passwordHashFieldCount": 28,
+        "sql": 21,
+        "writes": 0,
+        "meanSqlMs": 0.46
+      },
+      "expenses": {
+        "httpMs": 27,
+        "htmlBytes": 173802,
+        "passwordHashFieldCount": 28,
+        "sql": 21,
+        "writes": 0,
+        "meanSqlMs": 0.45
+      },
+      "household": {
+        "httpMs": 12,
+        "htmlBytes": 36035,
+        "passwordHashFieldCount": 0,
+        "sql": 6,
+        "writes": 0,
+        "meanSqlMs": 0.18
+      },
+      "playground": {
+        "httpMs": 15.6,
+        "htmlBytes": 38302,
+        "passwordHashFieldCount": 0,
+        "sql": 11,
+        "writes": 0,
+        "meanSqlMs": 0.22
+      },
+      "scenario": {
+        "httpMs": 14.5,
+        "htmlBytes": 50625,
+        "passwordHashFieldCount": 0,
+        "sql": 10,
+        "writes": 0,
+        "meanSqlMs": 0.19
+      },
+      "more": {
+        "httpMs": 9.9,
+        "htmlBytes": 37363,
+        "passwordHashFieldCount": 0,
+        "sql": 4,
+        "writes": 0,
+        "meanSqlMs": 0.07
+      }
+    },
+    "pages": {
+      "desktop-login": {
+        "ttfbMs": 4.9,
+        "fcpMs": 48,
+        "lcpMs": 48,
+        "lcpSamplesMs": [
+          200,
+          48,
+          48,
+          52,
+          48
+        ],
+        "cls": 0,
+        "loadMs": 79.5,
+        "longTaskExcessMs": 0,
+        "requests": 14,
+        "backgroundRsc": 2,
+        "transferBytes": 175608,
+        "encodedJsBytes": 158186,
+        "decodedJsBytes": 546844,
+        "decodedRscBytes": 1171,
+        "domElements": 46,
+        "heapBytes": 4289844,
+        "sql": 0,
+        "writes": 0
+      },
+      "desktop-home": {
+        "ttfbMs": 5.6,
+        "fcpMs": 56,
+        "lcpMs": 380,
+        "lcpSamplesMs": [
+          400,
+          380,
+          380,
+          296,
+          384
+        ],
+        "cls": 0,
+        "loadMs": 83.3,
+        "longTaskExcessMs": 0,
+        "requests": 26,
+        "backgroundRsc": 9,
+        "transferBytes": 255853,
+        "encodedJsBytes": 198337,
+        "decodedJsBytes": 668719,
+        "decodedRscBytes": 112075,
+        "domElements": 233,
+        "heapBytes": 5655163,
+        "sql": 102,
+        "writes": 24
+      },
+      "desktop-months": {
+        "ttfbMs": 6.3,
+        "fcpMs": 60,
+        "lcpMs": 364,
+        "lcpSamplesMs": [
+          384,
+          192,
+          364,
+          72,
+          372
+        ],
+        "cls": 0,
+        "loadMs": 77.7,
+        "longTaskExcessMs": 0,
+        "requests": 40,
+        "backgroundRsc": 23,
+        "transferBytes": 307451,
+        "encodedJsBytes": 198337,
+        "decodedJsBytes": 668719,
+        "decodedRscBytes": 407832,
+        "domElements": 291,
+        "heapBytes": 6920186,
+        "sql": 244,
+        "writes": 24
+      },
+      "desktop-summary": {
+        "ttfbMs": 6.1,
+        "fcpMs": 52,
+        "lcpMs": 360,
+        "lcpSamplesMs": [
+          364,
+          72,
+          364,
+          64,
+          360
+        ],
+        "cls": 0,
+        "loadMs": 90.3,
+        "longTaskExcessMs": 0,
+        "requests": 25,
+        "backgroundRsc": 8,
+        "transferBytes": 258159,
+        "encodedJsBytes": 198337,
+        "decodedJsBytes": 668719,
+        "decodedRscBytes": 71914,
+        "domElements": 1127,
+        "heapBytes": 6970039,
+        "sql": 102,
+        "writes": 24
+      },
+      "desktop-expenses": {
+        "ttfbMs": 5.8,
+        "fcpMs": 48,
+        "lcpMs": 376,
+        "lcpSamplesMs": [
+          372,
+          376,
+          372,
+          376,
+          388
+        ],
+        "cls": 0,
+        "loadMs": 86.7,
+        "longTaskExcessMs": 0,
+        "requests": 25,
+        "backgroundRsc": 8,
+        "transferBytes": 258255,
+        "encodedJsBytes": 198337,
+        "decodedJsBytes": 668719,
+        "decodedRscBytes": 71914,
+        "domElements": 1127,
+        "heapBytes": 6980269,
+        "sql": 102,
+        "writes": 24
+      },
+      "desktop-loans": {
+        "ttfbMs": 5.6,
+        "fcpMs": 48,
+        "lcpMs": 380,
+        "lcpSamplesMs": [
+          380,
+          364,
+          368,
+          380,
+          380
+        ],
+        "cls": 0,
+        "loadMs": 78.7,
+        "longTaskExcessMs": 0,
+        "requests": 30,
+        "backgroundRsc": 14,
+        "transferBytes": 242824,
+        "encodedJsBytes": 176194,
+        "decodedJsBytes": 601973,
+        "decodedRscBytes": 76618,
+        "domElements": 215,
+        "heapBytes": 6127715,
+        "sql": 102,
+        "writes": 28
+      },
+      "mobile-login": {
+        "ttfbMs": 51.1,
+        "fcpMs": 332,
+        "lcpMs": 332,
+        "lcpSamplesMs": [
+          332,
+          332,
+          316,
+          316,
+          336
+        ],
+        "cls": 0,
+        "loadMs": 561.8,
+        "longTaskExcessMs": 130,
+        "requests": 14,
+        "backgroundRsc": 2,
+        "transferBytes": 175609,
+        "encodedJsBytes": 158186,
+        "decodedJsBytes": 546844,
+        "decodedRscBytes": 1171,
+        "domElements": 46,
+        "heapBytes": 4335753,
+        "sql": 0,
+        "writes": 0
+      },
+      "mobile-home": {
+        "ttfbMs": 51.1,
+        "fcpMs": 300,
+        "lcpMs": 824,
+        "lcpSamplesMs": [
+          856,
+          792,
+          820,
+          848,
+          824
+        ],
+        "cls": 0,
+        "loadMs": 585.6,
+        "longTaskExcessMs": 164,
+        "requests": 26,
+        "backgroundRsc": 9,
+        "transferBytes": 255857,
+        "encodedJsBytes": 198337,
+        "decodedJsBytes": 668719,
+        "decodedRscBytes": 112075,
+        "domElements": 233,
+        "heapBytes": 5243811,
+        "sql": 102,
+        "writes": 24
+      },
+      "mobile-months": {
+        "ttfbMs": 51.2,
+        "fcpMs": 272,
+        "lcpMs": 736,
+        "lcpSamplesMs": [
+          760,
+          744,
+          708,
+          728,
+          736
+        ],
+        "cls": 0,
+        "loadMs": 601.7,
+        "longTaskExcessMs": 140,
+        "requests": 40,
+        "backgroundRsc": 23,
+        "transferBytes": 307471,
+        "encodedJsBytes": 198337,
+        "decodedJsBytes": 668719,
+        "decodedRscBytes": 407832,
+        "domElements": 291,
+        "heapBytes": 6843178,
+        "sql": 245,
+        "writes": 24
+      },
+      "mobile-summary": {
+        "ttfbMs": 51.2,
+        "fcpMs": 264,
+        "lcpMs": 740,
+        "lcpSamplesMs": [
+          728,
+          756,
+          728,
+          740,
+          744
+        ],
+        "cls": 0,
+        "loadMs": 621.8,
+        "longTaskExcessMs": 203,
+        "requests": 25,
+        "backgroundRsc": 8,
+        "transferBytes": 258161,
+        "encodedJsBytes": 198337,
+        "decodedJsBytes": 668719,
+        "decodedRscBytes": 71914,
+        "domElements": 1127,
+        "heapBytes": 6975939,
+        "sql": 102,
+        "writes": 24
+      },
+      "mobile-expenses": {
+        "ttfbMs": 51.2,
+        "fcpMs": 296,
+        "lcpMs": 900,
+        "lcpSamplesMs": [
+          860,
+          876,
+          1004,
+          956,
+          900
+        ],
+        "cls": 0,
+        "loadMs": 707.5,
+        "longTaskExcessMs": 260,
+        "requests": 25,
+        "backgroundRsc": 8,
+        "transferBytes": 258257,
+        "encodedJsBytes": 198337,
+        "decodedJsBytes": 668719,
+        "decodedRscBytes": 71914,
+        "domElements": 1127,
+        "heapBytes": 6563385,
+        "sql": 103,
+        "writes": 24
+      },
+      "mobile-loans": {
+        "ttfbMs": 51.2,
+        "fcpMs": 276,
+        "lcpMs": 792,
+        "lcpSamplesMs": [
+          832,
+          792,
+          780,
+          464,
+          804
+        ],
+        "cls": 0,
+        "loadMs": 597.8,
+        "longTaskExcessMs": 154,
+        "requests": 30,
+        "backgroundRsc": 14,
+        "transferBytes": 242827,
+        "encodedJsBytes": 176194,
+        "decodedJsBytes": 601973,
+        "decodedRscBytes": 76618,
+        "domElements": 215,
+        "heapBytes": 5736413,
+        "sql": 101,
+        "writes": 28
+      }
+    },
+    "navigation": {
+      "desktop": {
+        "toIndexMs": 40,
+        "toMonthMs": 55.8,
+        "toExpensesMs": 33.3,
+        "unpaidFilterMs": 21.9,
+        "slowestInteractionMs": 32,
+        "sql": 142,
+        "writes": 0,
+        "samplesMs": [
+          {
+            "toIndex": 40,
+            "toMonth": 55.8,
+            "toExpenses": 33.3,
+            "unpaidFilter": 20.2,
+            "slowestInteraction": 32
+          },
+          {
+            "toIndex": 39.6,
+            "toMonth": 55.8,
+            "toExpenses": 33.3,
+            "unpaidFilter": 21.9,
+            "slowestInteraction": 32
+          },
+          {
+            "toIndex": 44.3,
+            "toMonth": 45.6,
+            "toExpenses": 32.9,
+            "unpaidFilter": 15.7,
+            "slowestInteraction": 32
+          },
+          {
+            "toIndex": 35.7,
+            "toMonth": 57.1,
+            "toExpenses": 43.8,
+            "unpaidFilter": 25.8,
+            "slowestInteraction": 40
+          },
+          {
+            "toIndex": 43.2,
+            "toMonth": 57.4,
+            "toExpenses": 39,
+            "unpaidFilter": 25.3,
+            "slowestInteraction": 32
+          }
+        ]
+      },
+      "mobile": {
+        "toIndexMs": 244.7,
+        "toMonthMs": 311.6,
+        "toExpensesMs": 172.4,
+        "unpaidFilterMs": 70.8,
+        "slowestInteractionMs": 128,
+        "sql": 197,
+        "writes": 12,
+        "samplesMs": [
+          {
+            "toIndex": 242.1,
+            "toMonth": 329.6,
+            "toExpenses": 172.4,
+            "unpaidFilter": 92.2,
+            "slowestInteraction": 128
+          },
+          {
+            "toIndex": 260.8,
+            "toMonth": 305.1,
+            "toExpenses": 174.8,
+            "unpaidFilter": 62.1,
+            "slowestInteraction": 136
+          },
+          {
+            "toIndex": 220.5,
+            "toMonth": 311.6,
+            "toExpenses": 192.7,
+            "unpaidFilter": 70.8,
+            "slowestInteraction": 144
+          },
+          {
+            "toIndex": 244.7,
+            "toMonth": 309.4,
+            "toExpenses": 157.1,
+            "unpaidFilter": 67.3,
+            "slowestInteraction": 120
+          },
+          {
+            "toIndex": 335.2,
+            "toMonth": 330.3,
+            "toExpenses": 162.6,
+            "unpaidFilter": 71.4,
+            "slowestInteraction": 128
+          }
+        ]
+      }
+    },
+    "accessibility": {
+      "desktop": {
+        "screens": 16,
+        "status200": 16,
+        "clientErrors": 0,
+        "axeAffectedNodesByRule": {
+          "button-name": 51,
+          "link-name": 8
+        }
+      },
+      "mobile": {
+        "screens": 16,
+        "status200": 16,
+        "clientErrors": 0,
+        "axeAffectedNodesByRule": {
+          "button-name": 51,
+          "page-has-heading-one": 14,
+          "link-name": 8
+        }
+      }
+    }
+  },
+  "after": {
+    "direct": {
+      "loans": {
+        "httpMs": 16.6,
+        "htmlBytes": 30656,
+        "passwordHashFieldCount": 0,
+        "sql": 10,
+        "writes": 0,
+        "meanSqlMs": 0.2
+      },
+      "annual": {
+        "httpMs": 19.6,
+        "htmlBytes": 62927,
+        "passwordHashFieldCount": 0,
+        "sql": 14,
+        "writes": 0,
+        "meanSqlMs": 0.32
+      },
+      "home": {
+        "httpMs": 17.4,
+        "htmlBytes": 35652,
+        "passwordHashFieldCount": 0,
+        "sql": 16,
+        "writes": 0,
+        "meanSqlMs": 0.35
+      },
+      "months": {
+        "httpMs": 11.8,
+        "htmlBytes": 53486,
+        "passwordHashFieldCount": 0,
+        "sql": 5,
+        "writes": 0,
+        "meanSqlMs": 0.11
+      },
+      "summary": {
+        "httpMs": 14.9,
+        "htmlBytes": 71354,
+        "passwordHashFieldCount": 0,
+        "sql": 13,
+        "writes": 0,
+        "meanSqlMs": 0.36
+      },
+      "expenses": {
+        "httpMs": 16,
+        "htmlBytes": 86643,
+        "passwordHashFieldCount": 0,
+        "sql": 13,
+        "writes": 0,
+        "meanSqlMs": 0.4
+      },
+      "household": {
+        "httpMs": 10.7,
+        "htmlBytes": 24447,
+        "passwordHashFieldCount": 0,
+        "sql": 5,
+        "writes": 0,
+        "meanSqlMs": 0.11
+      },
+      "playground": {
+        "httpMs": 12.2,
+        "htmlBytes": 28737,
+        "passwordHashFieldCount": 0,
+        "sql": 8,
+        "writes": 0,
+        "meanSqlMs": 0.17
+      },
+      "scenario": {
+        "httpMs": 13,
+        "htmlBytes": 39316,
+        "passwordHashFieldCount": 0,
+        "sql": 7,
+        "writes": 0,
+        "meanSqlMs": 0.16
+      },
+      "more": {
+        "httpMs": 10.6,
+        "htmlBytes": 28683,
+        "passwordHashFieldCount": 0,
+        "sql": 4,
+        "writes": 0,
+        "meanSqlMs": 0.09
+      }
+    },
+    "pages": {
+      "desktop-login": {
+        "ttfbMs": 5.5,
+        "fcpMs": 56,
+        "lcpMs": 56,
+        "lcpSamplesMs": [
+          192,
+          56,
+          56,
+          48,
+          52
+        ],
+        "cls": 0,
+        "loadMs": 78.5,
+        "longTaskExcessMs": 0,
+        "requests": 15,
+        "backgroundRsc": 0,
+        "transferBytes": 176202,
+        "encodedJsBytes": 157992,
+        "decodedJsBytes": 512181,
+        "decodedRscBytes": 0,
+        "domElements": 59,
+        "heapBytes": 4006366,
+        "sql": 0,
+        "writes": 0
+      },
+      "desktop-home": {
+        "ttfbMs": 26.4,
+        "fcpMs": 100,
+        "lcpMs": 100,
+        "lcpSamplesMs": [
+          236,
+          104,
+          92,
+          100,
+          96
+        ],
+        "cls": 0,
+        "loadMs": 116.9,
+        "longTaskExcessMs": 0,
+        "requests": 18,
+        "backgroundRsc": 2,
+        "transferBytes": 200047,
+        "encodedJsBytes": 168557,
+        "decodedJsBytes": 542484,
+        "decodedRscBytes": 19446,
+        "domElements": 249,
+        "heapBytes": 4527560,
+        "sql": 21,
+        "writes": 0
+      },
+      "desktop-months": {
+        "ttfbMs": 15.1,
+        "fcpMs": 72,
+        "lcpMs": 72,
+        "lcpSamplesMs": [
+          84,
+          72,
+          72,
+          76,
+          72
+        ],
+        "cls": 0,
+        "loadMs": 97.1,
+        "longTaskExcessMs": 0,
+        "requests": 19,
+        "backgroundRsc": 2,
+        "transferBytes": 206925,
+        "encodedJsBytes": 175509,
+        "decodedJsBytes": 563764,
+        "decodedRscBytes": 37252,
+        "domElements": 284,
+        "heapBytes": 4552724,
+        "sql": 18,
+        "writes": 0
+      },
+      "desktop-summary": {
+        "ttfbMs": 20,
+        "fcpMs": 84,
+        "lcpMs": 84,
+        "lcpSamplesMs": [
+          136,
+          84,
+          88,
+          84,
+          84
+        ],
+        "cls": 0,
+        "loadMs": 109.2,
+        "longTaskExcessMs": 0,
+        "requests": 16,
+        "backgroundRsc": 0,
+        "transferBytes": 198166,
+        "encodedJsBytes": 172077,
+        "decodedJsBytes": 554979,
+        "decodedRscBytes": 0,
+        "domElements": 308,
+        "heapBytes": 4523631,
+        "sql": 13,
+        "writes": 0
+      },
+      "desktop-expenses": {
+        "ttfbMs": 21.8,
+        "fcpMs": 92,
+        "lcpMs": 92,
+        "lcpSamplesMs": [
+          112,
+          88,
+          96,
+          92,
+          92
+        ],
+        "cls": 0,
+        "loadMs": 112.2,
+        "longTaskExcessMs": 0,
+        "requests": 16,
+        "backgroundRsc": 0,
+        "transferBytes": 199186,
+        "encodedJsBytes": 172077,
+        "decodedJsBytes": 554979,
+        "decodedRscBytes": 0,
+        "domElements": 613,
+        "heapBytes": 4905268,
+        "sql": 13,
+        "writes": 0
+      },
+      "desktop-loans": {
+        "ttfbMs": 21.4,
+        "fcpMs": 96,
+        "lcpMs": 96,
+        "lcpSamplesMs": [
+          100,
+          96,
+          96,
+          88,
+          88
+        ],
+        "cls": 0,
+        "loadMs": 116.2,
+        "longTaskExcessMs": 0,
+        "requests": 15,
+        "backgroundRsc": 0,
+        "transferBytes": 188387,
+        "encodedJsBytes": 166303,
+        "decodedJsBytes": 541653,
+        "decodedRscBytes": 0,
+        "domElements": 226,
+        "heapBytes": 4246747,
+        "sql": 10,
+        "writes": 0
+      },
+      "mobile-login": {
+        "ttfbMs": 51.1,
+        "fcpMs": 348,
+        "lcpMs": 348,
+        "lcpSamplesMs": [
+          352,
+          344,
+          352,
+          336,
+          348
+        ],
+        "cls": 0,
+        "loadMs": 586.8,
+        "longTaskExcessMs": 134,
+        "requests": 15,
+        "backgroundRsc": 0,
+        "transferBytes": 176202,
+        "encodedJsBytes": 157992,
+        "decodedJsBytes": 512181,
+        "decodedRscBytes": 0,
+        "domElements": 59,
+        "heapBytes": 4050496,
+        "sql": 0,
+        "writes": 0
+      },
+      "mobile-home": {
+        "ttfbMs": 51.1,
+        "fcpMs": 404,
+        "lcpMs": 404,
+        "lcpSamplesMs": [
+          432,
+          404,
+          388,
+          400,
+          404
+        ],
+        "cls": 0,
+        "loadMs": 610.1,
+        "longTaskExcessMs": 157,
+        "requests": 17,
+        "backgroundRsc": 2,
+        "transferBytes": 200048,
+        "encodedJsBytes": 168557,
+        "decodedJsBytes": 542484,
+        "decodedRscBytes": 19446,
+        "domElements": 249,
+        "heapBytes": 4567030,
+        "sql": 21,
+        "writes": 0
+      },
+      "mobile-months": {
+        "ttfbMs": 51.2,
+        "fcpMs": 348,
+        "lcpMs": 348,
+        "lcpSamplesMs": [
+          360,
+          352,
+          348,
+          332,
+          344
+        ],
+        "cls": 0,
+        "loadMs": 586.9,
+        "longTaskExcessMs": 171,
+        "requests": 18,
+        "backgroundRsc": 2,
+        "transferBytes": 206925,
+        "encodedJsBytes": 175509,
+        "decodedJsBytes": 563764,
+        "decodedRscBytes": 37252,
+        "domElements": 284,
+        "heapBytes": 4600546,
+        "sql": 18,
+        "writes": 0
+      },
+      "mobile-summary": {
+        "ttfbMs": 51.1,
+        "fcpMs": 400,
+        "lcpMs": 400,
+        "lcpSamplesMs": [
+          400,
+          400,
+          392,
+          408,
+          400
+        ],
+        "cls": 0,
+        "loadMs": 624.6,
+        "longTaskExcessMs": 168,
+        "requests": 15,
+        "backgroundRsc": 0,
+        "transferBytes": 198166,
+        "encodedJsBytes": 172077,
+        "decodedJsBytes": 554979,
+        "decodedRscBytes": 0,
+        "domElements": 308,
+        "heapBytes": 4536329,
+        "sql": 13,
+        "writes": 0
+      },
+      "mobile-expenses": {
+        "ttfbMs": 51.1,
+        "fcpMs": 416,
+        "lcpMs": 416,
+        "lcpSamplesMs": [
+          424,
+          424,
+          396,
+          408,
+          416
+        ],
+        "cls": 0,
+        "loadMs": 642.8,
+        "longTaskExcessMs": 171,
+        "requests": 15,
+        "backgroundRsc": 0,
+        "transferBytes": 199186,
+        "encodedJsBytes": 172077,
+        "decodedJsBytes": 554979,
+        "decodedRscBytes": 0,
+        "domElements": 353,
+        "heapBytes": 4609641,
+        "sql": 13,
+        "writes": 0
+      },
+      "mobile-loans": {
+        "ttfbMs": 51.2,
+        "fcpMs": 416,
+        "lcpMs": 416,
+        "lcpSamplesMs": [
+          412,
+          424,
+          416,
+          416,
+          412
+        ],
+        "cls": 0,
+        "loadMs": 631.7,
+        "longTaskExcessMs": 162,
+        "requests": 14,
+        "backgroundRsc": 0,
+        "transferBytes": 188387,
+        "encodedJsBytes": 166303,
+        "decodedJsBytes": 541653,
+        "decodedRscBytes": 0,
+        "domElements": 226,
+        "heapBytes": 4303107,
+        "sql": 10,
+        "writes": 0
+      }
+    },
+    "navigation": {
+      "desktop": {
+        "toIndexMs": 48.8,
+        "toMonthMs": 42.7,
+        "toExpensesMs": 42,
+        "unpaidFilterMs": 30.5,
+        "slowestInteractionMs": 24,
+        "sql": 13,
+        "writes": 0,
+        "samplesMs": [
+          {
+            "toIndex": 56.4,
+            "toMonth": 72.2,
+            "toExpenses": 59.1,
+            "unpaidFilter": 25.3,
+            "slowestInteraction": 32
+          },
+          {
+            "toIndex": 48.7,
+            "toMonth": 39.8,
+            "toExpenses": 43.5,
+            "unpaidFilter": 30.5,
+            "slowestInteraction": 24
+          },
+          {
+            "toIndex": 47.9,
+            "toMonth": 42.7,
+            "toExpenses": 42,
+            "unpaidFilter": 21.4,
+            "slowestInteraction": 24
+          },
+          {
+            "toIndex": 48.9,
+            "toMonth": 44.2,
+            "toExpenses": 38.5,
+            "unpaidFilter": 31.6,
+            "slowestInteraction": 24
+          },
+          {
+            "toIndex": 48.8,
+            "toMonth": 39.7,
+            "toExpenses": 37.4,
+            "unpaidFilter": 30.7,
+            "slowestInteraction": 24
+          }
+        ]
+      },
+      "mobile": {
+        "toIndexMs": 281,
+        "toMonthMs": 204.6,
+        "toExpensesMs": 148.6,
+        "unpaidFilterMs": 61.8,
+        "slowestInteractionMs": 64,
+        "sql": 13,
+        "writes": 0,
+        "samplesMs": [
+          {
+            "toIndex": 281,
+            "toMonth": 209.8,
+            "toExpenses": 146,
+            "unpaidFilter": 56.6,
+            "slowestInteraction": 64
+          },
+          {
+            "toIndex": 295.7,
+            "toMonth": 212.1,
+            "toExpenses": 145.2,
+            "unpaidFilter": 55.4,
+            "slowestInteraction": 88
+          },
+          {
+            "toIndex": 297.7,
+            "toMonth": 204.6,
+            "toExpenses": 149.5,
+            "unpaidFilter": 61.8,
+            "slowestInteraction": 48
+          },
+          {
+            "toIndex": 254.4,
+            "toMonth": 182.2,
+            "toExpenses": 148.6,
+            "unpaidFilter": 66.9,
+            "slowestInteraction": 248
+          },
+          {
+            "toIndex": 227.8,
+            "toMonth": 193.9,
+            "toExpenses": 157.3,
+            "unpaidFilter": 68.3,
+            "slowestInteraction": 56
+          }
+        ]
+      }
+    },
+    "accessibility": {
+      "desktop": {
+        "screens": 16,
+        "status200": 16,
+        "clientErrors": 0,
+        "axeAffectedNodesByRule": {}
+      },
+      "mobile": {
+        "screens": 16,
+        "status200": 16,
+        "clientErrors": 0,
+        "axeAffectedNodesByRule": {}
+      }
+    },
+    "layoutChecks": {
+      "checks": 380,
+      "issues": 0,
+      "dialogsScanned": 22,
+      "dialogsWithAxeIssues": 0
+    },
+    "retention": {
+      "desktop": {
+        "cycles": 180,
+        "cachedIconLookups": 720,
+        "networkBytes": 0,
+        "samples": [
+          {
+            "cycles": 0,
+            "heapAfterCollectionBytes": 5596712,
+            "documentElements": 1143,
+            "eventListeners": 474,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 10,
+            "heapAfterCollectionBytes": 5774768,
+            "documentElements": 1143,
+            "eventListeners": 474,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 30,
+            "heapAfterCollectionBytes": 6057744,
+            "documentElements": 1143,
+            "eventListeners": 474,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 60,
+            "heapAfterCollectionBytes": 6219136,
+            "documentElements": 1143,
+            "eventListeners": 474,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 120,
+            "heapAfterCollectionBytes": 6371048,
+            "documentElements": 1143,
+            "eventListeners": 474,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 180,
+            "heapAfterCollectionBytes": 6578608,
+            "documentElements": 1143,
+            "eventListeners": 474,
+            "openDialogs": 0
+          }
+        ]
+      },
+      "mobile": {
+        "cycles": 180,
+        "cachedIconLookups": 720,
+        "networkBytes": 0,
+        "samples": [
+          {
+            "cycles": 0,
+            "heapAfterCollectionBytes": 5628400,
+            "documentElements": 1143,
+            "eventListeners": 475,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 10,
+            "heapAfterCollectionBytes": 5799232,
+            "documentElements": 1143,
+            "eventListeners": 475,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 30,
+            "heapAfterCollectionBytes": 6085640,
+            "documentElements": 1143,
+            "eventListeners": 475,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 60,
+            "heapAfterCollectionBytes": 6246296,
+            "documentElements": 1143,
+            "eventListeners": 475,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 120,
+            "heapAfterCollectionBytes": 6397432,
+            "documentElements": 1143,
+            "eventListeners": 475,
+            "openDialogs": 0
+          },
+          {
+            "cycles": 180,
+            "heapAfterCollectionBytes": 6606928,
+            "documentElements": 1143,
+            "eventListeners": 475,
+            "openDialogs": 0
+          }
+        ]
+      }
+    }
+  }
+}

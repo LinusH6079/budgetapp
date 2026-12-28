@@ -1,150 +1,142 @@
-import { ChevronRight, Lock, LockOpen, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Lock, LockOpen, Plus } from "lucide-react";
 
 import { FlashMessage } from "@/components/flash-message";
-import { FormStatusButton } from "@/components/form-status-button";
+import { CreateMonthForm } from "@/components/create-month-form";
 import { HouseholdSetupCard } from "@/components/household-setup-card";
 import { ModalLauncher } from "@/components/modal-launcher";
 import { MonthOverflowActions } from "@/components/month-overflow-actions";
 import { PendingLink } from "@/components/pending-link";
-import { compareMonthKeys, formatMonthLabel, getNextMonthKey } from "@/lib/date";
+import { formatMonthLabel, getNextMonthKey } from "@/lib/date";
 import { getBudgetMonthKeyForPayCycle } from "@/lib/pay-cycle";
 import { requireUser } from "@/lib/session";
-import { createMonthAction } from "@/server/actions/month-actions";
 import { getMonthsForUser } from "@/server/services/budget-months";
 import { getHouseholdForUser } from "@/server/services/households";
 
+export const metadata = { title: "Månader" };
 const MONTHS_PER_PAGE = 8;
 
 type MonthsPageProps = {
-  searchParams: Promise<{
-    notice?: string;
-    error?: string;
-    page?: string;
-  }>;
+  searchParams: Promise<{ notice?: string; error?: string; page?: string; new?: string }>;
 };
+
+function pageHref(page: number) {
+  return page <= 1 ? "/app/months" : `/app/months?page=${page}`;
+}
 
 export default async function MonthsPage({ searchParams }: MonthsPageProps) {
   const user = await requireUser();
-  const household = await getHouseholdForUser(user.id);
-  const activeMonthKey = getBudgetMonthKeyForPayCycle();
-  const { notice, error, page } = await searchParams;
-
+  const [household, months, params] = await Promise.all([
+    getHouseholdForUser(user.id),
+    getMonthsForUser(user.id),
+    searchParams,
+  ]);
+  const message = <FlashMessage notice={params.notice} error={params.error} />;
   if (!household) {
-    return (
-      <div className="viewport-page">
-        <FlashMessage notice={notice} error={error} />
-        <HouseholdSetupCard />
-      </div>
-    );
+    return <div className="viewport-page">{message}<HouseholdSetupCard /></div>;
   }
 
-  const months = (await getMonthsForUser(user.id)).sort((a, b) => compareMonthKeys(b.monthKey, a.monthKey));
-  const latestMonth = months[0];
-  const suggestedMonthKey = latestMonth
-    ? getNextMonthKey(latestMonth.monthKey)
-    : activeMonthKey;
-  const currentPage = Math.max(1, Number.parseInt(page ?? "1", 10) || 1);
+  const activeKey = getBudgetMonthKeyForPayCycle();
+  const activeIndex = months.findIndex((month) => month.monthKey === activeKey);
+  const addActive = params.new === "active" && activeIndex === -1;
+  const suggestedKey = addActive || !months.length ? activeKey : getNextMonthKey(months[0].monthKey);
   const pageCount = Math.max(1, Math.ceil(months.length / MONTHS_PER_PAGE));
-  const clampedPage = Math.min(currentPage, pageCount);
-  const pageStart = (clampedPage - 1) * MONTHS_PER_PAGE;
-  const visibleMonths = months.slice(pageStart, pageStart + MONTHS_PER_PAGE);
+  const page = Math.min(pageCount, Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1));
+  const pageStart = (page - 1) * MONTHS_PER_PAGE;
+  const visible = months.slice(pageStart, pageStart + MONTHS_PER_PAGE);
+  const showActiveLink = activeIndex !== -1 && Math.floor(activeIndex / MONTHS_PER_PAGE) !== page - 1;
 
   return (
     <div className="viewport-page">
-      <FlashMessage notice={notice} error={error} />
-
+      {message}
       <section className="app-panel px-4 py-4 sm:px-5">
-        <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="eyebrow-label">Månader</p>
-            <h2 className="mt-2 text-lg font-semibold tracking-[-0.03em]">Alla månader</h2>
+            <h2 className="text-xl font-semibold tracking-tight">Alla månader</h2>
+            {months.length > 0 ? (
+              <p className="mt-1 text-[13px] text-[var(--color-muted)]">
+                Visar {pageStart + 1}–{pageStart + visible.length} av {months.length}
+              </p>
+            ) : null}
           </div>
-
           <ModalLauncher
+            key={suggestedKey}
             title="Ny månad"
-            description="Nästa månad och senaste kopieringskälla är redan valda."
-            trigger={
-              <span className="icon-action-button action-primary">
-                <Plus className="h-4 w-4" />
-              </span>
-            }
-            dialogClassName="sm:max-w-xl"
+            description="Börja med en tom budget eller kopiera återkommande utgifter."
+            initiallyOpen={addActive}
+            trigger={<span className="action-button action-primary"><Plus className="h-4 w-4" /> Ny månad</span>}
+            dialogClassName="sm:max-w-md"
           >
-            <form action={createMonthAction} className="grid gap-3">
-              <input type="hidden" name="returnTo" value="/app/months" />
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium">Månad</span>
-                <input name="monthKey" defaultValue={suggestedMonthKey} placeholder="2026-04" required />
-              </label>
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium">Kopiera från</span>
-                <select name="copyRecurringFromMonthId" defaultValue={latestMonth?.id ?? ""}>
-                  <option value="">Ingen</option>
-                  {months.map((month) => (
-                    <option key={month.id} value={month.id}>
-                      {formatMonthLabel(month.monthKey)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <FormStatusButton className="action-primary mt-1 w-full justify-center" pendingLabel="Skapar...">
-                Skapa månad
-              </FormStatusButton>
-            </form>
+            <CreateMonthForm
+              months={months.map(({ id, monthKey }) => ({ id, monthKey }))}
+              suggestedKey={suggestedKey}
+              returnTo={pageHref(page)}
+            />
           </ModalLauncher>
         </div>
 
-        <div className="grid gap-2.5">
-          {visibleMonths.length > 0 ? (
-            visibleMonths.map((month) => {
-              const isActive = month.monthKey === activeMonthKey;
+        {showActiveLink ? (
+          <PendingLink href={`/app/months/${activeKey}`} prefetch className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm text-[var(--color-mint)]">
+            Till aktiv månad · {formatMonthLabel(activeKey)}
+            <ChevronRight className="h-4 w-4" />
+          </PendingLink>
+        ) : null}
 
+        {visible.length ? (
+          <ul className="divide-y divide-[var(--color-line)] border-y border-[var(--color-line)]">
+            {visible.map((month) => {
+              const active = month.monthKey === activeKey;
+              const StateIcon = month.isLocked ? Lock : LockOpen;
               return (
-                <article
-                  key={month.id}
-                  className={`rounded-[18px] border px-3.5 py-3 ${
-                    isActive
-                      ? "border-[var(--color-accent-strong)] bg-[var(--color-accent-soft)]"
-                      : "border-[var(--color-line)] bg-[var(--color-elevated)]"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <PendingLink href={`/app/months/${month.monthKey}`} className="min-w-0 flex-1" prefetch>
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-semibold capitalize">{formatMonthLabel(month.monthKey)}</p>
-                        {isActive ? (
-                          <span className="rounded-full bg-[var(--color-panel)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-ink)]">
-                            Aktiv
-                          </span>
-                        ) : null}
+                <li key={month.id} className="flex items-center gap-2 py-1.5">
+                  <PendingLink
+                    href={`/app/months/${month.monthKey}`}
+                    prefetch={month.monthKey === activeKey}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl px-1 py-2 hover:bg-white/5 sm:px-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-[15px] font-semibold capitalize">{formatMonthLabel(month.monthKey)}</span>
+                        {active ? <span className="rounded-full bg-emerald-300/10 px-2 py-0.5 text-xs font-medium text-[var(--color-mint)]">Aktiv</span> : null}
                       </div>
-
-                      <div className="mt-1 flex items-center gap-2 text-[12px] text-[var(--color-muted)]">
-                        {month.isLocked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
-                        <span>{month.isLocked ? "Låst" : "Öppen"}</span>
-                      </div>
-                    </PendingLink>
-
-                    <PendingLink href={`/app/months/${month.monthKey}`} className="icon-action-button" prefetch>
-                      <ChevronRight className="h-4 w-4" />
-                    </PendingLink>
-
-                    <MonthOverflowActions
-                      monthId={month.id}
-                      monthKey={month.monthKey}
-                      isLocked={month.isLocked}
-                      returnTo="/app/months"
-                    />
-                  </div>
-                </article>
+                      <span className="mt-1 flex items-center gap-1.5 text-[13px] text-[var(--color-muted)]">
+                        <StateIcon className="h-3.5 w-3.5" aria-hidden />
+                        {month.isLocked ? "Låst" : "Öppen"}
+                      </span>
+                    </div>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--color-muted)]" aria-hidden />
+                  </PendingLink>
+                  <MonthOverflowActions
+                    monthId={month.id}
+                    monthKey={month.monthKey}
+                    isLocked={month.isLocked}
+                    returnTo={pageHref(page)}
+                  />
+                </li>
               );
-            })
-          ) : (
-            <div className="rounded-[18px] bg-[var(--color-elevated)] px-4 py-8 text-sm text-[var(--color-muted)]">
-              Inga månader ännu.
-            </div>
-          )}
-        </div>
+            })}
+          </ul>
+        ) : (
+          <div className="ghost-panel px-4 py-8 text-center">
+            <h3 className="font-semibold">Inga månader ännu</h3>
+            <p className="muted mt-2">Välj Ny månad för att börja med {formatMonthLabel(suggestedKey)}.</p>
+          </div>
+        )}
+
+        {pageCount > 1 ? (
+          <nav aria-label="Bläddra bland månader" className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm">
+            {page > 1 ? (
+              <PendingLink className="action-button action-secondary justify-self-start" href={pageHref(page - 1)}>
+                <ChevronLeft className="h-4 w-4" /> Nyare
+              </PendingLink>
+            ) : <span />}
+            <span className="text-[var(--color-muted)]" aria-current="page">{page} av {pageCount}</span>
+            {page < pageCount ? (
+              <PendingLink className="action-button action-secondary justify-self-end" href={pageHref(page + 1)}>
+                Äldre <ChevronRight className="h-4 w-4" />
+              </PendingLink>
+            ) : null}
+          </nav>
+        ) : null}
       </section>
     </div>
   );

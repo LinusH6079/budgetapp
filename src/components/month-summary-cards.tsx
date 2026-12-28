@@ -1,117 +1,105 @@
-import { Wallet } from "lucide-react";
-
+import { CategoryBreakdown } from "@/components/category-breakdown";
+import type { buildMonthSummary, PersonSummary } from "@/lib/budget-calculations";
+import { formatMonthLabel, getPreviousMonthKey } from "@/lib/date";
 import { formatCurrency } from "@/lib/money";
 
-type MonthSummaryCardsProps = {
-  summary: {
-    totalIncome: number;
-    totalCarryOver: number;
-    totalAvailable: number;
-    totalPlannedExpenses: number;
-    totalUnplannedExpenses: number;
-    totalPaidExpenses: number;
-    totalUnpaidExpenses: number;
-    remainingPlanned: number;
-    remainingActual: number;
-    unpaidCount: number;
-    overdueExpensesCount: number;
-    unexplainedDifferenceFromPreviousMonth: number | null;
-    perPerson: Array<{
-      userId: string;
-      name: string;
-      income: number;
-      carryOver: number;
-      plannedExpenses: number;
-      paidExpenses: number;
-      remainingPlanned: number;
-      remainingActual: number;
-    }>;
-  };
-};
+type Summary = ReturnType<typeof buildMonthSummary>;
 
-function SummaryCard({
-  label,
-  value,
-  tone = "default",
+function Breakdown({
+  people, amount,
 }: {
-  label: string;
-  value: string;
-  tone?: "default" | "danger" | "accent";
+  people: PersonSummary[];
+  amount: (person: PersonSummary) => number | null | undefined;
 }) {
-  const toneClass =
-    tone === "danger"
-      ? "bg-[var(--color-danger-soft)] text-[var(--color-danger)]"
-      : tone === "accent"
-        ? "bg-[var(--color-accent-soft)] text-[var(--color-ink)]"
-        : "bg-[var(--color-elevated)] text-[var(--color-ink)]";
-
   return (
-    <div className={`rounded-[18px] border border-[var(--color-line)] px-3.5 py-3.5 ${toneClass}`}>
-      <p className="text-[10px] uppercase tracking-[0.18em] opacity-70">{label}</p>
-      <p className="mt-1.5 text-lg font-semibold tracking-[-0.03em]">{value}</p>
-    </div>
+    <dl className="mt-2 grid gap-1.5 text-[13px]">
+      {people.map((person) => {
+        const value = amount(person);
+        if (value == null) return null;
+        return (
+          <div key={person.userId} className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+            <dt className="inline-flex min-w-0 items-center gap-1.5 text-[var(--color-muted)]">
+              <span
+                aria-hidden
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${person.slot === "FIRST_PERSON" ? "bg-[var(--color-mint)]" : "bg-[var(--color-lilac)]"}`}
+              />
+              <span className="truncate">{person.name}</span>
+            </dt>
+            <dd className="font-medium">{formatCurrency(value)}</dd>
+          </div>
+        );
+      })}
+    </dl>
   );
 }
 
-export function MonthSummaryCards({ summary }: MonthSummaryCardsProps) {
+export function MonthSummaryCards({ summary, previousSummary, monthKey }: {
+  summary: Summary;
+  previousSummary: Summary | null;
+  monthKey: string;
+}) {
+  const difference = previousSummary?.unexplainedDifferenceFromPreviousMonth;
+  const previousMonth = formatMonthLabel(getPreviousMonthKey(monthKey));
+
   return (
-    <section className="grid gap-4">
-      <div className="compact-panel">
-        <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-[var(--color-accent-soft)] p-2 text-[var(--color-ink)]">
-            <Wallet className="h-4 w-4" />
-          </div>
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.24em] text-[var(--color-muted)]">Kvar nu</p>
-            <p className="text-2xl font-semibold tracking-[-0.04em]">{formatCurrency(summary.remainingActual)}</p>
-          </div>
+    <div className="grid gap-3 sm:gap-4">
+      <section className="app-panel grid items-center gap-3 px-4 py-5 sm:grid-cols-2 sm:gap-8 sm:px-6">
+        <div>
+          <h2 className="eyebrow-label">Kvar just nu</h2>
+          <p className={`mt-1 text-[2.1rem] font-semibold leading-tight tracking-[-0.045em] ${summary.remainingActual < 0 ? "text-[var(--color-danger)]" : ""}`}>
+            {formatCurrency(summary.remainingActual)}
+          </p>
         </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <SummaryCard label="Inkomst" value={formatCurrency(summary.totalIncome)} />
-        <SummaryCard label="Saldo in" value={formatCurrency(summary.totalCarryOver)} />
-        <SummaryCard label="Betalt" value={formatCurrency(summary.totalPaidExpenses)} />
-        <SummaryCard
-          label="Kvar"
-          value={formatCurrency(summary.remainingActual)}
-          tone={summary.remainingActual < 0 ? "danger" : "accent"}
-        />
-      </div>
-
-      <div className="compact-panel">
-        <div className="grid grid-cols-2 gap-3 text-sm">
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Planerat</p>
-            <p className="mt-1 font-semibold">{formatCurrency(summary.totalPlannedExpenses)}</p>
-          </div>
-          <div>
-            <p className="text-[10px] uppercase tracking-[0.16em] text-[var(--color-muted)]">Obetalt</p>
-            <p className="mt-1 font-semibold">{formatCurrency(summary.totalUnpaidExpenses)}</p>
-          </div>
+        <div className="border-t border-[var(--color-line)] pt-1 sm:border-t-0 sm:border-l sm:pl-6 sm:pt-0">
+          <Breakdown people={summary.perPerson} amount={(person) => person.remainingActual} />
         </div>
-      </div>
+      </section>
 
-      <div className="compact-panel">
-        <h2 className="section-title">Personer</h2>
-        <div className="mt-3 grid gap-2.5">
-          {summary.perPerson.map((person) => (
-            <div key={person.userId} className="rounded-[18px] border border-[var(--color-line)] bg-[var(--color-elevated)] px-3.5 py-3">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold">{person.name}</h3>
-                <span className="pill-tag bg-[var(--color-accent-soft)] text-[var(--color-ink)]">
-                  {formatCurrency(person.remainingActual)}
-                </span>
-              </div>
-              <div className="mt-2 grid grid-cols-3 gap-2 text-[12px] text-[var(--color-muted)]">
-                <p>Inkomst {formatCurrency(person.income)}</p>
-                <p>Saldo {formatCurrency(person.carryOver)}</p>
-                <p>Kvar {formatCurrency(person.remainingPlanned)}</p>
-              </div>
-            </div>
-          ))}
+      <section aria-label="Månadsbelopp" className="stat-grid grid grid-cols-2 gap-2.5 sm:gap-4">
+        <div className="stat-tile">
+          <h2 className="eyebrow-label">Tillgängligt</h2>
+          <p className="stat-value">{formatCurrency(summary.totalAvailable)}</p>
+          <Breakdown people={summary.perPerson} amount={(person) => person.income + person.carryOver} />
         </div>
+        <div className="stat-tile">
+          <h2 className="eyebrow-label">Totala utgifter</h2>
+          <p className="stat-value">{formatCurrency(summary.totalExpenses)}</p>
+          <Breakdown people={summary.perPerson} amount={(person) => person.totalExpenses} />
+        </div>
+        <div className="stat-tile">
+          <h2 className="eyebrow-label">Obetalt</h2>
+          <p className="stat-value">{formatCurrency(summary.totalUnpaidExpenses)}</p>
+          <p className="mt-2 text-[13px] text-[var(--color-muted)]">
+            {summary.unpaidCount === 0 ? "Allt betalt" : `${summary.unpaidCount} ${summary.unpaidCount === 1 ? "utgift" : "utgifter"} kvar`}
+          </p>
+        </div>
+        <div className="stat-tile">
+          <h2 className="eyebrow-label">Planerat kvar</h2>
+          <p className="stat-value">{formatCurrency(summary.remainingPlanned)}</p>
+          <Breakdown people={summary.perPerson} amount={(person) => person.remainingPlanned} />
+        </div>
+      </section>
+
+      <div className="grid items-start gap-3 sm:grid-cols-2 sm:gap-4">
+        <section className="app-panel px-4 py-4 sm:px-5">
+          <h2 className="section-title">Skillnad från {previousMonth}</h2>
+          {previousSummary && difference != null ? (
+            <>
+              <p className="stat-value">{formatCurrency(difference)}</p>
+              <Breakdown
+                people={previousSummary.perPerson}
+                amount={(person) => person.unexplainedDifferenceFromPreviousMonth}
+              />
+              <p className="mt-3 border-t border-[var(--color-line)] pt-3 text-[13px] leading-relaxed text-[var(--color-muted)]">
+                Förra månadens kvarvarande belopp minus ingående saldo. En positiv skillnad kan bero på utgifter ni inte har registrerat.
+              </p>
+            </>
+          ) : (
+            <p className="muted mt-2">Jämförelsen visas när det finns en budget för föregående månad och ett ingående saldo här.</p>
+          )}
+        </section>
+        <CategoryBreakdown categories={summary.categories} />
       </div>
-    </section>
+    </div>
   );
 }

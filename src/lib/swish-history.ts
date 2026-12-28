@@ -8,6 +8,8 @@ export type SwishHistoryExpense = {
   swishId: string | null;
   firstPersonSwishId: string | null;
   secondPersonSwishId: string | null;
+  firstPersonPaidAt: Date | null;
+  secondPersonPaidAt: Date | null;
   paidAt: Date | null;
   updatedAt: Date;
   budgetMonth: {
@@ -37,8 +39,11 @@ export function buildSwishHistory(
     swishId: string;
     amount: number;
     partCount: number;
+    partPaidAt?: Date | null;
   }) {
-    const latestAt = input.expense.paidAt ?? input.expense.updatedAt;
+    // The later share sets the whole bill's paidAt. A reference for the
+    // earlier share must keep its own date, even after a description edit.
+    const latestAt = input.partPaidAt ?? input.expense.paidAt ?? input.expense.updatedAt;
     const current = grouped.get(input.swishId);
 
     if (current) {
@@ -82,6 +87,7 @@ export function buildSwishHistory(
       addReference({
         expense,
         swishId: expense.firstPersonSwishId,
+        partPaidAt: expense.firstPersonPaidAt,
         amount: expensePartAmount(
           expense.amount,
           "FIRST_PERSON",
@@ -95,6 +101,7 @@ export function buildSwishHistory(
       addReference({
         expense,
         swishId: expense.secondPersonSwishId,
+        partPaidAt: expense.secondPersonPaidAt,
         amount: expensePartAmount(
           expense.amount,
           "SECOND_PERSON",

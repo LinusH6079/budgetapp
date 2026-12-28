@@ -8,6 +8,7 @@ import {
   updateMonthNoteSchema,
 } from "@/lib/validations";
 import { requireUser } from "@/lib/session";
+import { actionError } from "@/server/services/access";
 import {
   createMonthForUser,
   createNextMonthForUser,
@@ -29,7 +30,7 @@ function readableMonthError(error: unknown, fallback: string) {
     return "Månaden tog för lång tid att skapa. Försök igen om en liten stund.";
   }
 
-  return error.message;
+  return actionError(error, fallback);
 }
 
 export async function createMonthAction(formData: FormData) {
@@ -66,10 +67,10 @@ export async function createNextMonthAction(formData: FormData) {
   const user = await requireUser();
   const currentMonthKey = String(formData.get("currentMonthKey") || "");
 
+  let newMonthKey: string;
   try {
     const month = await createNextMonthForUser(user.id, currentMonthKey);
-    revalidateBudgetPaths(`/app/months/${currentMonthKey}`);
-    redirectWithMessage(`/app/months/${month.monthKey}`, "notice", "Nästa månad skapades.");
+    newMonthKey = month.monthKey;
   } catch (error) {
     redirectWithMessage(
       `/app/months/${currentMonthKey}`,
@@ -77,6 +78,8 @@ export async function createNextMonthAction(formData: FormData) {
       readableMonthError(error, "Kunde inte skapa nästa månad."),
     );
   }
+  revalidateBudgetPaths(`/app/months/${currentMonthKey}`);
+  redirectWithMessage(`/app/months/${newMonthKey}`, "notice", "Nästa månad skapades.");
 }
 
 export async function deleteMonthAction(formData: FormData) {
@@ -109,7 +112,7 @@ export async function deleteMonthAction(formData: FormData) {
     redirectWithMessage(
       returnTo,
       "error",
-      error instanceof Error ? error.message : "Kunde inte ta bort månaden.",
+      actionError(error, "Kunde inte ta bort månaden."),
     );
   }
 
@@ -120,6 +123,7 @@ export async function updateSnapshotAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app");
   const parsed = snapshotValueSchema.safeParse({
+    updatedAt: formData.get("updatedAt"),
     monthId: formData.get("monthId"),
     userId: formData.get("userId"),
     incomeAmount: formData.get("incomeAmount"),
@@ -136,6 +140,7 @@ export async function updateSnapshotAction(formData: FormData) {
 
   try {
     await updateSnapshotValuesForUser({
+      expectedUpdatedAt: parsed.data.updatedAt || null,
       actorUserId: user.id,
       monthId: parsed.data.monthId,
       targetUserId: parsed.data.userId,
@@ -146,7 +151,7 @@ export async function updateSnapshotAction(formData: FormData) {
     redirectWithMessage(
       returnTo,
       "error",
-      error instanceof Error ? error.message : "Kunde inte spara månadsvärden.",
+      actionError(error, "Kunde inte spara månadsvärden."),
     );
   }
 
@@ -158,6 +163,7 @@ export async function updateMonthNoteAction(formData: FormData) {
   const user = await requireUser();
   const returnTo = String(formData.get("returnTo") || "/app");
   const parsed = updateMonthNoteSchema.safeParse({
+    updatedAt: formData.get("updatedAt"),
     monthId: formData.get("monthId"),
     note: formData.get("note"),
   });
@@ -168,6 +174,7 @@ export async function updateMonthNoteAction(formData: FormData) {
 
   try {
     await updateMonthNoteForUser({
+      expectedUpdatedAt: parsed.data.updatedAt,
       actorUserId: user.id,
       monthId: parsed.data.monthId,
       note: parsed.data.note,
@@ -176,7 +183,7 @@ export async function updateMonthNoteAction(formData: FormData) {
     redirectWithMessage(
       returnTo,
       "error",
-      error instanceof Error ? error.message : "Kunde inte spara anteckningen.",
+      actionError(error, "Kunde inte spara anteckningen."),
     );
   }
 
@@ -206,7 +213,7 @@ export async function toggleMonthLockAction(formData: FormData) {
     redirectWithMessage(
       returnTo,
       "error",
-      error instanceof Error ? error.message : "Kunde inte ändra låsstatus.",
+      actionError(error, "Kunde inte ändra låsstatus."),
     );
   }
 

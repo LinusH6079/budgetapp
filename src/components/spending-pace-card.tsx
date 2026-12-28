@@ -3,14 +3,15 @@
 import { ArrowRight, Info, Settings2 } from "lucide-react";
 import { useState } from "react";
 
+import { AmountInput } from "@/components/amount-input";
 import { FormStatusButton } from "@/components/form-status-button";
 import { ModalLauncher } from "@/components/modal-launcher";
 import { PendingLink } from "@/components/pending-link";
-import { SpendingPaceProgress } from "@/components/spending-pace-progress";
+import { formatCalendarDate, SpendingPaceProgress } from "@/components/spending-pace-progress";
 import { SpendingPaceEntryList } from "@/components/spending-pace-entry-list";
 import { formatMonthLabel } from "@/lib/date";
 import { formatEditableAmount, formatCurrency } from "@/lib/money";
-import type { CalendarDate } from "@/lib/pay-cycle";
+import { type CalendarDate, getIsoWeekNumber } from "@/lib/pay-cycle";
 import {
   saveCurrentWeekSpendingAction,
   saveSpendingPaceSettingsAction,
@@ -59,24 +60,6 @@ type SpendingPaceCardProps = {
   };
 };
 
-function formatCalendarDate(date: CalendarDate) {
-  return new Intl.DateTimeFormat("sv-SE", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(date.year, date.month - 1, date.day, 12)));
-}
-
-function getIsoWeekNumber(key: string) {
-  const [year, month, day] = key.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  const weekday = date.getUTCDay() || 7;
-  date.setUTCDate(date.getUTCDate() + 4 - weekday);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-
-  return Math.ceil(((date.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
-}
-
 export function SpendingPaceCard({ activeMonth, data }: SpendingPaceCardProps) {
   const settings = data.settings;
   const [showDetails, setShowDetails] = useState(false);
@@ -87,9 +70,9 @@ export function SpendingPaceCard({ activeMonth, data }: SpendingPaceCardProps) {
         <span className="mb-1.5 block text-sm font-medium">
           Fick- och matpengar per löneperiod
         </span>
-        <input
+        <AmountInput
           name="monthlyLimit"
-          inputMode="decimal"
+          positive
           defaultValue={
             settings ? formatEditableAmount(settings.monthlyLimit) : ""
           }
@@ -118,78 +101,53 @@ export function SpendingPaceCard({ activeMonth, data }: SpendingPaceCardProps) {
   return (
     <section className="app-panel px-4 py-4 sm:px-5">
       {activeMonth ? (
-        <div>
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="eyebrow-label">Aktiv månad</p>
-              <h2 className="mt-2 truncate text-xl font-semibold capitalize tracking-[-0.04em]">
-                {formatMonthLabel(activeMonth.monthKey)}
-              </h2>
-            </div>
-            <span className="rounded-full bg-[var(--color-accent-soft)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)]">
-              Aktiv
-            </span>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-line)] pb-4">
+          <div className="min-w-0">
+            <p className="eyebrow-label flex items-center gap-2">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-mint)]" aria-hidden />
+              Aktiv månad
+            </p>
+            <h2 className="mt-1 text-xl font-semibold capitalize tracking-[-0.03em] sm:text-2xl">
+              {formatMonthLabel(activeMonth.monthKey)}
+            </h2>
           </div>
-
-          <PendingLink
-            href={`/app/months/${activeMonth.monthKey}`}
-            prefetch
-            className="action-button action-secondary mt-3 w-full justify-center"
-          >
-            Månadsbudget
-            <ArrowRight className="h-4 w-4" />
+          <PendingLink href={`/app/months/${activeMonth.monthKey}`} className="action-button action-secondary">
+            Månadsbudget <ArrowRight className="h-4 w-4" aria-hidden />
           </PendingLink>
         </div>
       ) : null}
 
-      <div
-        className={`flex items-start justify-between gap-3 ${
-          activeMonth
-            ? "mt-4 border-t border-[var(--color-line)] pt-4"
-            : ""
-        }`}
-      >
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="eyebrow-label">Lönepuls</p>
-          {showDetails ? (
-            <>
-              <h2 className="mt-2 text-lg font-semibold tracking-[-0.03em]">
-                {formatCalendarDate(data.cycle.startDate)} –{" "}
-                {formatCalendarDate(data.cycle.endDate)}
-              </h2>
-              <p className="mt-1 text-[12px] text-[var(--color-muted)]">
-                Dag {data.cycle.elapsedDays} av {data.cycle.totalDays}
-              </p>
-            </>
-          ) : null}
+          <h2 className="section-title">Lönepuls</h2>
+          <p className="mt-1 text-[13px] text-[var(--color-muted)]">
+            {formatCalendarDate(data.cycle.startDate)} – {formatCalendarDate(data.cycle.endDate)}
+            <span className="ml-1.5 inline-block">· Dag {data.cycle.elapsedDays} av {data.cycle.totalDays}</span>
+          </p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowDetails((current) => !current)}
-            className={`icon-action-button touch-feedback ${
-              showDetails ? "bg-[var(--color-accent-soft)] text-white" : ""
-            }`}
-            aria-pressed={showDetails}
-            aria-label={showDetails ? "Dölj detaljer" : "Visa detaljer"}
-            title={showDetails ? "Dölj detaljer" : "Visa detaljer"}
-          >
-            <Info className="h-4 w-4" />
-          </button>
-
-          <ModalLauncher
-            title="Lönebudget"
-          description="Ställ in hur mycket ni har att använda till nästa lön."
-            trigger={
-              <span className="icon-action-button">
-                <Settings2 className="h-4 w-4" />
-              </span>
-            }
-          >
-            {settingsForm}
-          </ModalLauncher>
-        </div>
+        {settings ? (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowDetails((current) => !current)}
+              className="icon-action-button aria-expanded:border-[var(--color-mint)] aria-expanded:text-[var(--color-mint)]"
+              aria-expanded={showDetails}
+              aria-label={showDetails ? "Dölj detaljer om lönepuls" : "Visa detaljer om lönepuls"}
+              title={showDetails ? "Dölj detaljer" : "Visa detaljer"}
+            >
+              <Info className="h-[18px] w-[18px]" />
+            </button>
+            <ModalLauncher
+              title="Lönebudget"
+              triggerLabel="Ändra lönebudget"
+              description="Ställ in hur mycket ni har att använda till nästa lön."
+              triggerClassName="icon-action-button"
+              trigger={<Settings2 className="h-[18px] w-[18px]" />}
+            >
+              {settingsForm}
+            </ModalLauncher>
+          </div>
+        ) : null}
       </div>
 
       {!settings ? (
@@ -200,6 +158,7 @@ export function SpendingPaceCard({ activeMonth, data }: SpendingPaceCardProps) {
           </p>
           <ModalLauncher
             title="Lönebudget"
+            triggerLabel="Kom igång med lönebudget"
             description="Beloppen kan ändras när som helst."
             trigger={
               <span className="action-button action-primary mt-3">
@@ -211,61 +170,42 @@ export function SpendingPaceCard({ activeMonth, data }: SpendingPaceCardProps) {
           </ModalLauncher>
         </div>
       ) : (
-        <>
-          <div className="mt-4 flex items-end justify-between gap-4">
-            <div>
-              <p className="text-[12px] text-[var(--color-muted)]">
-                Kvar till nästa lön
-              </p>
-              <p
-                className={`mt-1 text-[1.8rem] font-semibold tracking-[-0.05em] ${
-                  (data.remaining ?? 0) < 0
-                    ? "text-[var(--color-danger)]"
-                    : ""
-                }`}
-              >
+        <div className="mt-4 grid min-w-0 items-start gap-5 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] md:gap-6">
+          <div className="min-w-0 md:pt-3">
+            <p className="text-sm text-[var(--color-muted)]">Kvar till nästa lön</p>
+            <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <p className={`text-[2.125rem] font-semibold leading-tight tracking-[-0.045em] sm:text-[2.5rem] ${(data.remaining ?? 0) < 0 ? "text-[var(--color-danger)]" : ""}`}>
                 {formatCurrency(data.remaining ?? 0)}
               </p>
+              <span className="text-sm text-[var(--color-muted)]">av {formatCurrency(settings.monthlyLimit)}</span>
             </div>
-            {showDetails ? (
-              <div className="pb-1 text-right">
-                <p className="text-[12px] text-[var(--color-muted)]">
-                  Spenderat
-                </p>
-                <p className="mt-1 text-sm font-semibold">
-                  {formatCurrency(data.spent)} av{" "}
-                  {formatCurrency(settings.monthlyLimit)}
-                </p>
-              </div>
-            ) : null}
+            <SpendingPaceProgress
+              cycle={data.cycle}
+              monthlyLimit={settings.monthlyLimit}
+              spent={data.spent}
+              showDetails={showDetails}
+            />
           </div>
 
-          <SpendingPaceProgress
-            cycle={data.cycle}
-            monthlyLimit={settings.monthlyLimit}
-            spent={data.spent}
-            showDetails={showDetails}
-          />
-
-          <div className="mt-4 rounded-[18px] border border-[var(--color-line)] bg-[var(--color-elevated)] px-3.5 py-3.5">
+          <div className="min-w-0 rounded-[18px] bg-[var(--color-elevated)] px-3.5 py-3.5">
             <form
               action={saveCurrentWeekSpendingAction}
-              className="flex items-end gap-2"
+              className="flex flex-wrap items-end gap-2"
             >
-              <label className="min-w-0 flex-1">
-                <span className="mb-1.5 block text-[11px] font-medium text-[var(--color-muted)]">
-                  Lägg till spenderat
+              <label className="min-w-0 flex-[1_1_8rem]">
+                <span className="mb-1.5 block text-sm font-medium">
+                  Spenderat belopp (kr)
                 </span>
-                <input
+                <AmountInput
                   name="amount"
-                  inputMode="decimal"
+                  positive
                   defaultValue=""
                   placeholder="0"
                   required
                 />
               </label>
               <FormStatusButton
-                className="action-primary h-[46px] shrink-0 justify-center px-4"
+                className="action-primary min-h-[50px] max-w-full grow justify-center px-4"
                 pendingLabel=""
                 aria-label="Lägg till veckobelopp"
               >
@@ -283,11 +223,11 @@ export function SpendingPaceCard({ activeMonth, data }: SpendingPaceCardProps) {
             />
 
             {data.weeklyTotals.length > 0 ? (
-              <div className="mt-3 flex gap-1.5 overflow-x-auto no-scrollbar">
+              <div className="mt-3 flex flex-wrap gap-1.5">
                 {data.weeklyTotals.map((entry) => (
                   <span
                     key={entry.weekStartKey}
-                    className="shrink-0 rounded-full bg-white/5 px-2.5 py-1 text-[10px] text-[var(--color-muted)]"
+                    className="shrink-0 rounded-full bg-white/5 px-2.5 py-1 text-xs text-[var(--color-muted)]"
                   >
                     Vecka {getIsoWeekNumber(entry.weekStartKey)} ·{" "}
                     {formatCurrency(entry.amount)}
@@ -296,7 +236,7 @@ export function SpendingPaceCard({ activeMonth, data }: SpendingPaceCardProps) {
               </div>
             ) : null}
           </div>
-        </>
+        </div>
       )}
     </section>
   );

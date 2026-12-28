@@ -100,6 +100,14 @@ function adjacentMonth(
   };
 }
 
+export function getIsoWeekNumber(key: string) {
+  const [year, month, day] = key.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
+  const yearStart = Date.UTC(date.getUTCFullYear(), 0, 1);
+  return Math.ceil(((date.getTime() - yearStart) / 86_400_000 + 1) / 7);
+}
+
 export function getPayCycle(now = new Date()) {
   const today = getStockholmCalendarDate(now);
   const thisMonthPayday = adjustedPayday(today.year, today.month);
@@ -149,18 +157,8 @@ export function getPayCycle(now = new Date()) {
   ];
   const weeks = weekBoundaries.slice(0, -1).map((boundary, index) => {
     const nextBoundary = weekBoundaries[index + 1];
-    const date = new Date(
-      Date.UTC(boundary.date.year, boundary.date.month - 1, boundary.date.day),
-    );
-    const day = date.getUTCDay() || 7;
-    date.setUTCDate(date.getUTCDate() + 4 - day);
-    const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-    const weekNumber = Math.ceil(
-      ((date.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7,
-    );
-
     return {
-      label: `v. ${weekNumber}`,
+      label: `v. ${getIsoWeekNumber(calendarDateKey(boundary.date))}`,
       startDate: boundary.date,
       start: (boundary.dayNumber / totalDays) * 100,
       end: ((nextBoundary?.dayNumber ?? totalDays) / totalDays) * 100,

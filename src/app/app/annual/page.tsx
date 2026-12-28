@@ -15,6 +15,8 @@ import {
   mapMembersToSlots,
 } from "@/server/services/households";
 
+export const metadata = { title: "Årsbudget" };
+
 type AnnualBudgetPageProps = {
   searchParams: Promise<{
     notice?: string;
@@ -73,8 +75,8 @@ export default async function AnnualBudgetPage({
       <FlashMessage notice={notice} error={error} />
 
       <section className="app-panel px-4 py-4 sm:px-5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-[1_1_11rem]">
             <p className="eyebrow-label">Årsbudget</p>
             <h2 className="mt-2 text-xl font-semibold tracking-[-0.04em]">
               Framtida kostnader
@@ -104,7 +106,7 @@ export default async function AnnualBudgetPage({
 
         <div className="mt-4 rounded-[20px] bg-[var(--color-elevated)] px-4 py-4">
           <p className="eyebrow-label">Reserverat totalt</p>
-          <div className="mt-1 flex items-end justify-between gap-3">
+          <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
             <p className="text-[1.9rem] font-semibold tracking-[-0.05em]">
               {formatCurrency(annualBudget.totalReserved)}
             </p>
@@ -120,7 +122,7 @@ export default async function AnnualBudgetPage({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-2.5">
+        <div className="stat-grid mt-3 grid grid-cols-2 gap-2.5">
           <div className="stat-tile">
             <p className="eyebrow-label">Kvar denna månad</p>
             <p className="stat-value">
@@ -146,7 +148,7 @@ export default async function AnnualBudgetPage({
         </div>
 
         {annualBudget.items.length > 0 ? (
-          <div className="grid gap-2.5 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
             {annualBudget.items.map((item) => (
               <AnnualBudgetItemCard
                 key={item.id}

@@ -1,6 +1,13 @@
 import { HouseholdInvite } from "@prisma/client";
 
-export class AccessError extends Error {}
+// Only deliberately written domain messages are safe to show in a response
+// or redirect. Internal errors may contain SQL, paths and private form data.
+export class BudgetError extends Error {}
+export class AccessError extends BudgetError {}
+
+export function actionError(error: unknown, fallback: string) {
+  return error instanceof BudgetError ? error.message : fallback;
+}
 
 export function assertCanCreateHousehold(hasExistingHousehold: boolean) {
   if (hasExistingHousehold) {
@@ -19,11 +26,11 @@ export function assertInviteUsable(
   memberCount: number,
 ) {
   if (invite.usedAt) {
-    throw new AccessError("Invite-koden har redan använts.");
+    throw new AccessError("Inbjudningskoden har redan använts.");
   }
 
-  if (invite.expiresAt < new Date()) {
-    throw new AccessError("Invite-koden har gått ut.");
+  if (invite.expiresAt <= new Date()) {
+    throw new AccessError("Inbjudningskoden har gått ut.");
   }
 
   assertHouseholdHasCapacity(memberCount);

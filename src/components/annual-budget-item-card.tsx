@@ -1,5 +1,6 @@
 import { Archive, CheckCircle2, Ellipsis, Plus, RotateCcw, Trash2 } from "lucide-react";
 
+import { AmountInput } from "@/components/amount-input";
 import { AnnualBudgetForm } from "@/components/annual-budget-form";
 import { FormStatusButton } from "@/components/form-status-button";
 import { ModalLauncher } from "@/components/modal-launcher";
@@ -75,18 +76,18 @@ export function AnnualBudgetItemCard({
   const progress = Math.min(100, Math.max(0, item.fundedFraction * 100));
 
   return (
-    <article className="rounded-[18px] border border-[var(--color-line)] bg-[var(--color-elevated)] px-3.5 py-3.5">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <h3 className="truncate text-sm font-semibold">{item.name}</h3>
+    <article className="min-w-0 rounded-[18px] border border-[var(--color-line)] bg-[var(--color-elevated)] px-3.5 py-3.5">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0 flex-[1_1_7.5rem]">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className="text-sm font-semibold">{item.name}</h3>
             {item.category ? (
-              <span className="shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-[9px] font-medium text-[var(--color-muted)]">
+              <span className="max-w-full rounded-full bg-white/5 px-2 py-0.5 text-xs font-medium text-[var(--color-muted)]">
                 {item.category}
               </span>
             ) : null}
           </div>
-          <p className="mt-1 text-[11px] text-[var(--color-muted)]">
+          <p className="mt-1 text-xs text-[var(--color-muted)]">
             {item.singleMonthOnly ? "Budgetmånad " : "Sparperiod "}
             {!item.singleMonthOnly
               ? `${formatMonthLabel(item.savingStartMonth ?? defaultStartMonth)}–`
@@ -95,11 +96,13 @@ export function AnnualBudgetItemCard({
             {item.recurrence === "YEARLY" ? " · Varje år" : ""}
             {item.savingMode === "CUSTOM_SCHEDULE" ? " · Flexibel plan" : ""}
           </p>
-          <p className="mt-0.5 text-[10px] text-[var(--color-muted)]">
-            {memberOptions[0]?.label ?? "Person 1"} {item.firstPersonSharePercent}% · {memberOptions[1]?.label ?? "Person 2"} {100 - item.firstPersonSharePercent}%
+          <p className="mt-0.5 text-xs text-[var(--color-muted)]">
+            {memberOptions[0]?.label ?? "Person 1"} {memberOptions[1]
+              ? `${item.firstPersonSharePercent} % · ${memberOptions[1].label} ${100 - item.firstPersonSharePercent} %`
+              : "100 %"}
           </p>
           {item.savingMode === "CUSTOM_SCHEDULE" ? (
-            <div className="mt-1 grid gap-0.5 text-[10px]">
+            <div className="mt-1 grid gap-0.5 text-xs">
               <p
                 className={`font-medium ${
                   item.isTargetSecured
@@ -145,9 +148,9 @@ export function AnnualBudgetItemCard({
               <span className="mb-1.5 block text-sm font-medium">
                 Lägg till reserverat belopp
               </span>
-              <input
+              <AmountInput
                 name="amount"
-                inputMode="decimal"
+                positive
                 placeholder={formatEditableAmount(
                   item.recommendedMonthlyAmount,
                 )}
@@ -165,6 +168,7 @@ export function AnnualBudgetItemCard({
           {item.latestContribution ? (
             <form action={undoAnnualContributionAction} className="mt-2">
               <input type="hidden" name="itemId" value={item.id} />
+              <input type="hidden" name="entryId" value={item.latestContribution.id} />
               <FormStatusButton
                 className="action-secondary w-full justify-center"
                 pendingLabel="Ångrar..."
@@ -178,6 +182,7 @@ export function AnnualBudgetItemCard({
 
         <ModalLauncher
           title="Hantera årskostnad"
+          triggerLabel={`Hantera årskostnad för ${item.name}`}
           description="Redigera, registrera betalning eller avsluta målet."
           trigger={
             <span className="icon-action-button">
@@ -188,16 +193,29 @@ export function AnnualBudgetItemCard({
         >
           <div className="grid gap-4">
             <AnnualBudgetForm
+              key={item.updatedAt.toISOString()}
               defaultDueMonth={defaultDueMonth}
               defaultStartMonth={defaultStartMonth}
-              item={item}
+              item={{
+                id: item.id,
+                updatedAt: item.updatedAt.toISOString(),
+                name: item.name,
+                targetAmount: item.targetAmount,
+                savingStartMonth: item.savingStartMonth,
+                dueMonth: item.dueMonth,
+                category: item.category,
+                recurrence: item.recurrence,
+                savingMode: item.savingMode,
+                firstPersonSharePercent: item.firstPersonSharePercent,
+                singleMonthOnly: item.singleMonthOnly,
+              }}
               memberOptions={memberOptions}
             />
 
             {item.savingMode === "CUSTOM_SCHEDULE" ? (
               <div className="border-t border-[var(--color-line)] pt-4">
                 <p className="text-sm font-semibold">Flexibel målplan</p>
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--color-muted)]">
+                <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">
                   Tillfälliga belopp gäller inom sin period. Därefter återgår
                   planen automatiskt till den takt som krävs för att nå målet.
                 </p>
@@ -215,17 +233,18 @@ export function AnnualBudgetItemCard({
                             ? ` – ${formatMonthLabel(rate.endMonth)}`
                             : " och framåt"}
                         </p>
-                        <p className="mt-0.5 text-[10px] text-[var(--color-muted)]">
+                        <p className="mt-0.5 text-xs text-[var(--color-muted)]">
                           {formatCurrency(rate.monthlyAmount)}/mån
                         </p>
                       </div>
                       <form action={deleteAnnualSavingRateAction}>
                         <input type="hidden" name="itemId" value={item.id} />
                         <input type="hidden" name="rateId" value={rate.id} />
+                        <input type="hidden" name="expectedUpdatedAt" value={item.updatedAt.toISOString()} />
                         <FormStatusButton
-                          className="icon-action-button icon-action-danger !h-8 !w-8"
+                          className="icon-action-button icon-action-danger"
                           pendingLabel=""
-                          aria-label="Ta bort sparsteg"
+                          aria-label={`Ta bort sparsteg från ${formatMonthLabel(rate.startMonth)}`}
                           title="Ta bort sparsteg"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -237,9 +256,10 @@ export function AnnualBudgetItemCard({
 
                 <form action={saveAnnualSavingRateAction} className="mt-3 grid gap-2.5">
                   <input type="hidden" name="itemId" value={item.id} />
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <input type="hidden" name="expectedUpdatedAt" value={item.updatedAt.toISOString()} />
+                  <div className="grid grid-cols-1 gap-2.5 min-[390px]:grid-cols-2">
                     <label className="block">
-                      <span className="mb-1.5 block text-[11px] text-[var(--color-muted)]">
+                      <span className="mb-1.5 block text-xs text-[var(--color-muted)]">
                         Ny takt från
                       </span>
                       <input
@@ -250,7 +270,7 @@ export function AnnualBudgetItemCard({
                       />
                     </label>
                     <label className="block">
-                      <span className="mb-1.5 block text-[11px] text-[var(--color-muted)]">
+                      <span className="mb-1.5 block text-xs text-[var(--color-muted)]">
                         Till och med
                       </span>
                       <input
@@ -258,19 +278,19 @@ export function AnnualBudgetItemCard({
                         type="month"
                       />
                     </label>
-                    <label className="col-span-2 block">
-                      <span className="mb-1.5 block text-[11px] text-[var(--color-muted)]">
+                    <label className="block min-[390px]:col-span-2">
+                      <span className="mb-1.5 block text-xs text-[var(--color-muted)]">
                         Belopp per månad
                       </span>
-                      <input
+                      <AmountInput
                         name="monthlyAmount"
-                        inputMode="decimal"
+                        positive
                         placeholder="6000"
                         required
                       />
                     </label>
                   </div>
-                  <p className="text-[10px] leading-relaxed text-[var(--color-muted)]">
+                  <p className="text-xs leading-relaxed text-[var(--color-muted)]">
                     Före milstolpen krävs ett slutdatum. Ett steg som börjar
                     efter milstolpen kan lämnas öppet för fortsatt sparande.
                   </p>
@@ -287,7 +307,7 @@ export function AnnualBudgetItemCard({
             {months.length > 0 ? (
               <div className="border-t border-[var(--color-line)] pt-4">
                 <p className="text-sm font-semibold">Registrera som betald</p>
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--color-muted)]">
+                <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">
                   Skapar en betald engångsutgift och använder det reserverade beloppet.
                   {item.recurrence === "YEARLY"
                     ? " Nästa års sparcykel startar automatiskt."
@@ -297,24 +317,27 @@ export function AnnualBudgetItemCard({
                   action={settleAnnualBudgetItemAction}
                   className="mt-3 grid gap-2.5"
                 >
+                  <input type="hidden" name="dueMonth" value={item.dueMonth} />
+                  <input type="hidden" name="expectedUpdatedAt" value={item.updatedAt.toISOString()} />
                   <input type="hidden" name="itemId" value={item.id} />
                   <label className="block">
                     <span className="mb-1.5 block text-sm font-medium">
                       Faktisk kostnad
                     </span>
-                    <input
+                    <AmountInput
                       name="amount"
-                      inputMode="decimal"
+                      positive
                       defaultValue={formatEditableAmount(item.targetAmount)}
                       required
                     />
                   </label>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 gap-2.5 min-[440px]:grid-cols-2">
                     <label className="block">
                       <span className="mb-1.5 block text-sm font-medium">
                         Månad
                       </span>
-                      <select name="monthId" defaultValue={months[0]?.id}>
+                      <select name="monthId" required defaultValue={months.find((month) => month.monthKey === item.dueMonth)?.id ?? ""}>
+                        <option disabled value="">Välj månad</option>
                         {months.map((month) => (
                           <option key={month.id} value={month.id}>
                             {formatMonthLabel(month.monthKey)}
@@ -352,40 +375,45 @@ export function AnnualBudgetItemCard({
               </div>
             ) : null}
 
-            <div className="border-t border-[var(--color-line)] pt-4">
+            <details className="border-t border-[var(--color-line)] pt-4">
+              <summary className="action-button action-danger w-full">
+                <Archive className="h-4 w-4" aria-hidden="true" />
+                Avsluta utan utgift
+              </summary>
+              <p className="my-3 text-sm text-[var(--color-muted)]">
+                Om du avslutar {item.name} frigörs {formatCurrency(item.reservedAmount)}.
+                Ingen utgift registreras. Det går inte att ångra.
+              </p>
               <form action={archiveAnnualBudgetItemAction}>
                 <input type="hidden" name="itemId" value={item.id} />
+                <input type="hidden" name="expectedUpdatedAt" value={item.updatedAt.toISOString()} />
                 <FormStatusButton
                   className="action-danger w-full justify-center"
                   pendingLabel="Avslutar..."
                 >
-                  <Archive className="h-4 w-4" />
-                  Avsluta utan utgift
+                  Bekräfta avslut
                 </FormStatusButton>
               </form>
-              <p className="mt-2 text-center text-[10px] text-[var(--color-muted)]">
-                Reserverade pengar frigörs när målet avslutas.
-              </p>
-            </div>
+            </details>
           </div>
         </ModalLauncher>
       </div>
 
-      <div className="mt-3 flex items-end justify-between gap-3">
+      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-lg font-semibold tracking-[-0.03em]">
             {formatCurrency(item.reservedAmount)}
           </p>
-          <p className="text-[10px] text-[var(--color-muted)]">
+          <p className="text-xs text-[var(--color-muted)]">
             av {formatCurrency(item.targetAmount)}
           </p>
         </div>
         <div className="text-right">
-          <p className="text-[10px] text-[var(--color-muted)]">
-            {item.savingMode === "CUSTOM_SCHEDULE" ? "Planerat nu" : "Rekommenderat"}
+          <p className="text-xs text-[var(--color-muted)]">
+            Kvar denna månad
           </p>
           <p className="mt-0.5 text-xs font-semibold">
-            {formatCurrency(item.recommendedMonthlyAmount)}/mån
+            {formatCurrency(item.recommendedMonthlyAmount)}
           </p>
         </div>
       </div>
@@ -397,8 +425,8 @@ export function AnnualBudgetItemCard({
         />
       </div>
 
-      <p className="mt-2 text-[9px] text-[var(--color-muted)]">
-        Senast ändrad {item.updatedAt.toLocaleDateString("sv-SE")}
+      <p className="mt-2 text-xs text-[var(--color-muted)]">
+        Senast ändrad {item.updatedAt.toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" })}
         {item.updatedByUser ? ` av ${item.updatedByUser.name}` : ""}
       </p>
     </article>

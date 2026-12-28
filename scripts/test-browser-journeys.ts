@@ -660,6 +660,17 @@ async function journey(browser: Browser, origin: string, mobile: boolean, emails
     await page.getByRole("heading", { name: "Sidan finns inte" }).waitFor();
     await page.goto("/app");
     await page.waitForURL("**/login");
+    if (mobile) {
+      const apple = page.locator('link[rel="apple-touch-icon"][sizes="180x180"]');
+      await apple.waitFor({ state: "attached" });
+      assert.equal(await apple.getAttribute("href"), "/apple-icon.png");
+      const icon = await page.request.get("/apple-icon.png");
+      assert.equal(icon.status(), 200);
+      assert.equal(icon.headers()["content-type"], "image/png");
+      const png = await icon.body();
+      assert.equal(png.readUInt32BE(16), 180);
+      assert.equal(png.readUInt32BE(20), 180);
+    }
     await page.getByRole("link", { name: "Registrera dig" }).click();
     await fillAccount(page, "Sam", ownerEmail);
     await button(page, "Visa lösenord").click();

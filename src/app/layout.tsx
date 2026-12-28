@@ -7,7 +7,10 @@ export const metadata: Metadata = {
   title: { default: "Budgetkompis", template: "%s · Budgetkompis" },
   description: "En gemensam hushållsbudget för två. Planera utgifter, följ era sparmål och se vad ni har kvar till nästa lön.",
   robots: { index: false, follow: false },
-  icons: { icon: { url: icon.src, type: "image/svg+xml" } },
+  icons: {
+    icon: { url: icon.src, type: "image/svg+xml" },
+    apple: { url: "/apple-icon.png", sizes: "180x180", type: "image/png" },
+  },
   referrer: "same-origin",
 };
 

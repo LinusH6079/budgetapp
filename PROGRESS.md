@@ -37,6 +37,12 @@ Linked work still costs more. A separate simulation reducing the database respon
 - Chrome in standalone mode with a 375 × 812 emulated touch display recorded nine freeze/resume pairs. During the ninth, the app was frozen while the saving label was visible. The label cleared after resume and the confirmed mark survived reload. This does not cover physical iOS or Android devices.
 - Independent reviews, production build, lint, type check, 285 tests in 25 files, local PostgreSQL integration, backup round-trip, and desktop/mobile browser journeys passed. Cases include a held row with another save and undo, a bad response, a 16-second delayed full action with no duplicate submission, concurrent household edits, navigation during a save and the following month's balance after Back.
 
+### Deployment check
+
+The owner authorized automatic deployment through GitHub. GitHub recorded a successful Vercel Production deployment of `41c2156` on 2026-12-28. Two anonymous checks of the public login page returned HTTP 200 and `arn1::fra1`, previously `arn1::iad1`. The [response header](https://vercel.com/docs/headers/response-headers#x-vercel-id) and [region list](https://vercel.com/docs/regions) place the function in Frankfurt. This confirms the public route's location. It gives no measurement of a signed-in payment on the user's connection.
+
+Both icon files returned HTTP 200. The existing explicit SVG metadata suppressed automatic discovery of the Apple icon. The follow-up declares the 180 × 180 PNG explicitly and checks the rendered link and PNG dimensions in the mobile journey.
+
 ## Payment latency follow-up
 
 On 2026-12-28 the user reported a loading indicator when marking an expense paid. This section compares the version pushed to GitHub at `7263545` with the subsequent local changes. The original review below has its own baseline at `335d2f2`.

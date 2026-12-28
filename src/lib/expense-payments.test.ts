@@ -7,6 +7,7 @@ import {
   paymentTimestamp,
   projectedPayment,
   queuePaymentToggle,
+  readPaymentReceipt,
   type PaymentQueue,
   type PaymentStatus,
 } from "@/lib/expense-payments";
@@ -27,6 +28,31 @@ function queue(confirmed: Partial<PaymentStatus> = {}): PaymentQueue {
     changes: [],
   };
 }
+
+describe("independent payment receipts", () => {
+  const saved = {
+    ok: true, changed: true, updatedAt: next.toISOString(), isPaid: false,
+    paidAt: null, firstPersonPaidAt: initial.toISOString(), secondPersonPaidAt: null, swishId: null,
+  };
+  it("accepts a complete receipt or an explicit application error", () => {
+    expect(readPaymentReceipt(200, saved)).toEqual(saved);
+    const error = { ok: false, message: "Månaden är låst." };
+    expect(readPaymentReceipt(409, error)).toEqual(error);
+  });
+  it.each([
+    [200, null],
+    [200, { ok: true }],
+    [200, { ...saved, updatedAt: "invalid" }],
+    [200, { ...saved, secondPersonPaidAt: undefined }],
+    [403, { ok: false, message: " " }],
+    [500, saved],
+    [502, { error: "platform failure" }],
+  ] as const)("fails safely for an unexpected %s response", (status, body) => {
+    expect(readPaymentReceipt(status, body)).toEqual({
+      ok: false, message: "Ladda om sidan och kontrollera betalstatusen.",
+    });
+  });
+});
 
 describe("expense payment intents", () => {
   it("uses the reviewed share timestamp for undo, including legacy shared payments", () => {

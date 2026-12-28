@@ -2,7 +2,7 @@
 
 import type { PayerType } from "@prisma/client";
 import { Search, SlidersHorizontal, X } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { unstable_isUnrecognizedActionError, useRouter } from "next/navigation";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { ExpenseItem } from "@/components/expense-item";
@@ -25,6 +25,7 @@ import {
   paymentTimestamp,
   projectedPayment,
   queuePaymentToggle,
+  readPaymentReceipt,
   type PaymentQueue,
   type PaymentTarget,
 } from "@/lib/expense-payments";
@@ -72,31 +73,73 @@ async function saveWithRetry<T extends { ok: boolean }>(save: () => Promise<T>) 
       // Only a dropped connection can warrant replaying an action. A rejected
       // amount, changed payer or locked month needs a fresh review.
       return await save();
-    } catch {
-      if (attempt === 2) break;
+    } catch (error) {
+      if (unstable_isUnrecognizedActionError(error)) {
+        return { ok: false as const, message: "En ny version finns. Ladda om sidan och kontrollera posten." };
+      }
+      if (!(error instanceof TypeError) || attempt === 2) break;
     }
     await new Promise((resolve) => setTimeout(resolve, 180 * (attempt + 1)));
   }
   return { ok: false as const, message: "Anslutningen bröts. Kontrollera statusen och försök igen." };
 }
 
+type PaymentAction = typeof toggleExpensePaidOptimisticAction;
+
+// Server actions share a navigation queue. Independent expenses should not
+// wait behind a loan recalculation or a slow save for a different person.
+async function savePayment(input: Parameters<PaymentAction>[0]): ReturnType<PaymentAction> {
+  if (!input.snapshot) return toggleExpensePaidOptimisticAction(input);
+  const { returnTo, ...payment } = input;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 15_000);
+  try {
+    const response = await fetch("/api/expense-payments", {
+      method: "POST",
+      mode: "same-origin",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Budgetkompis": "payment" },
+      body: JSON.stringify(payment),
+      signal: controller.signal,
+      keepalive: true,
+    });
+    if (response.status === 204) {
+      return toggleExpensePaidOptimisticAction({ ...payment, snapshot: undefined, returnTo });
+    }
+    const body = response.headers.get("content-type")?.includes("application/json")
+      ? await response.json().catch((error) => {
+        if (error instanceof SyntaxError) return null;
+        throw error;
+      }) : null;
+    return readPaymentReceipt(response.status, body);
+  } catch (error) {
+    if (controller.signal.aborted) {
+      return { ok: false, message: "Inget svar från servern. Kontrollera statusen innan du försöker igen." };
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 // Keep pending writes above the filtered rows. A paid item can disappear from
 // the unpaid view immediately, but its queue and any error must survive.
 function useExpensePayments(monthId: string, returnTo: string) {
   const router = useRouter();
-  const { rows, originals } = useMonthExpenses();
+  const { rows, originals, stale } = useMonthExpenses();
   const { queues, updates, publish } = usePaymentFeedback();
 
   const togglePaid = useCallback(async (expense: ExpenseRow, target: PaymentTarget) => {
     const { id } = expense;
     let error: string | undefined;
-    const show = (queue: PaymentQueue) => {
+    const show = (queue: PaymentQueue, stalled = false) => {
       const pending = queue.changes.length > 0;
       if (pending) queues.current.set(id, queue);
       else queues.current.delete(id);
       publish(id, {
         path: returnTo.split("?")[0],
-        error,
+        error: stalled ? `${expense.name} – Inget svar ännu. Du kan kontrollera statusen i en ny flik.` : error,
+        stalled,
         status: projectedPayment(queue),
         sourceUpdatedAt: (originals.get(id) ?? expense).updatedAt.getTime(),
         pending,
@@ -110,7 +153,13 @@ function useExpensePayments(monthId: string, returnTo: string) {
 
     while (queue.changes.length) {
       const change = queue.changes[0];
-      const result = await saveWithRetry(() => toggleExpensePaidOptimisticAction({
+      // Next server actions cannot be aborted. Keep a late receipt authoritative
+      // and prevent more taps on this row until the outcome is known.
+      const watchdog = window.setTimeout(() => {
+        const current = queues.current.get(id);
+        if (current) show(current, true);
+      }, 16_000);
+      const result = await saveWithRetry(() => savePayment({
         monthId,
         expenseId: id,
         expected: {
@@ -123,7 +172,7 @@ function useExpensePayments(monthId: string, returnTo: string) {
         expectedPaidAt: paymentTimestamp(queue.confirmed, change.target),
         targetPayerType: change.target === "FULL" ? undefined : change.target,
         returnTo,
-      }));
+      })).finally(() => window.clearTimeout(watchdog));
       const latest = queues.current.get(id) ?? queue;
       if (!result.ok) {
         error = `${expense.name} – ${result.message}`;
@@ -147,8 +196,8 @@ function useExpensePayments(monthId: string, returnTo: string) {
     }
   }, [monthId, returnTo, router, queues, publish, originals]);
 
-  const saving = rows.some((row) => updates.get(row.id)?.pending);
-  return { rows, originals, updates, saving, togglePaid };
+  const saving = stale.size > 0 || rows.some((row) => updates.get(row.id)?.pending);
+  return { rows, originals, updates, stale, saving, togglePaid };
 }
 
 function SwishIdForm({
@@ -237,7 +286,7 @@ export function ExpenseList({
 }: ExpenseListProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const { rows: expenses, originals, updates, saving, togglePaid } = useExpensePayments(monthId, returnTo);
+  const { rows: expenses, originals, updates, stale, saving, togglePaid } = useExpensePayments(monthId, returnTo);
   const [filters, setFilters] = useState<ExpenseFilters>(() => ({
     ...defaultFilters,
     status: quickFilters.some((option) => option.status === currentFilters.status) ? currentFilters.status : "all",
@@ -250,13 +299,10 @@ export function ExpenseList({
   const [settleNotice, setSettleNotice] = useState<string | null>(null);
   const selectionStart = useRef<HTMLDivElement>(null);
 
-  const rows = useMemo(() => [...expenses].sort(
-    (a, b) => Number(b.origin === "ANNUAL_SAVING") - Number(a.origin === "ANNUAL_SAVING"),
-  ), [expenses]);
-  const visible = useMemo(() => filterExpenses(rows, filters), [rows, filters]);
+  const visible = useMemo(() => filterExpenses(expenses, filters), [expenses, filters]);
   const count = `${visible.length} av ${expenses.length} ${expenses.length === 1 ? "post" : "poster"}`;
   const { limit, more, showAll } = useVisibleRowLimit(visible.length);
-  const review = useMemo(() => reviewSwishSelection(parts, rows, visible), [parts, rows, visible]);
+  const review = useMemo(() => reviewSwishSelection(parts, expenses, visible), [parts, expenses, visible]);
   const canStartSelection = !isLocked && !saving && visible.some((expense) => !expense.isPaid);
   const advanced = filters.type !== "all" || filters.category !== "all";
   const filtered = advanced || filters.status !== "all" || filters.payers.length > 0 || Boolean(filters.search);
@@ -512,10 +558,10 @@ export function ExpenseList({
             <ExpenseItem
               key={expense.id}
               expense={originals.get(expense.id) ?? expense}
-              payment={updates.get(expense.id)}
+              payment={stale.has(expense.id) ? undefined : updates.get(expense.id)}
               monthId={monthId}
               returnTo={returnTo}
-              isLocked={isLocked}
+              isLocked={isLocked || stale.has(expense.id) || Boolean(updates.get(expense.id)?.stalled)}
               payerLabels={payerLabels}
               memberOptions={memberOptions}
               currentUserPayerType={currentUserPayerType}

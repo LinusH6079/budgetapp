@@ -6,7 +6,36 @@ The five signed-in pages measured on a throttled mobile profile displayed their 
 
 The most important privacy fix removes user password hashes from monthly page payloads. The most important integrity fixes protect payments, savings and scenarios when two people edit at the same time. Review [verification and follow-up](#verification-and-follow-up) before any release.
 
-[Payment follow-up](#payment-latency-follow-up) · [Timing tables](#final-measurements) · [Screenshots](docs/verification/README.md) · [Measurements](docs/verification/measurements.json) · [Plan](PLANS.md)
+[Home-screen follow-up](#home-screen-payment-follow-up) · [Payment follow-up](#payment-latency-follow-up) · [Timing tables](#final-measurements) · [Screenshots](docs/verification/README.md) · [Measurements](docs/verification/measurements.json) · [Plan](PLANS.md)
+
+## Home-screen payment follow-up
+
+On 2026-12-28 a phone user reported a late check mark or “Sparar…” persisting after `66ba085`. A slow linked expense held up unrelated expenses in the Next.js server action queue. Leaving a changed month also triggered a second request to the destination. The initial local benchmark of isolated taps had missed this sequence.
+
+### Measurements
+
+The [samples and methods](docs/verification/home-screen-payments.json) use the same local build profile and synthetic January 2027 budget as the earlier comparison. In the matched test with 35 ms added to database responses, ordinary single saves were effectively unchanged. Values are medians over 12 clicks after four warm-ups.
+
+| Metric | `66ba085` | Updated |
+| --- | ---: | ---: |
+| Mobile click to changed check state | 12.45 ms | 13.00 ms |
+| Mobile click to two animation frames | 27.55 ms | 26.10 ms |
+| Mobile click to save confirmation | 107.7 ms | 106.7 ms |
+| Desktop click to save confirmation | 62.9 ms | 65.2 ms |
+| SQL statements per ordinary save | 1 | 1 |
+| Typical decoded response | 257 bytes | 182 bytes |
+
+Two consecutive clicks exposed the issue. With 90 ms added to each database response, an ordinary expense selected immediately after an annual saving waited **2,910 ms** for confirmation. The updated row finished in **231 ms** while the annual saving continued. Its check changed in 12 and 16 ms respectively. The next visit to the month list fetched it once instead of twice. The trip to that list and back used 18 SQL statements instead of 23. In these single traces the list still appeared later (911 → 1,448 ms). Connection warm-up and prefetch timing varied.
+
+Linked work still costs more. A separate simulation reducing the database response delay from 90 to 2 ms on the updated code brought four annual-saving confirmations from 2.33–4.41 s to 0.68–0.77 s. The second ordinary expense in the two-click sequence took 105 ms. These are local experiments. The only live pre-release check was anonymous deployment and login metadata. It showed function region `iad1`. The update requests `fra1` for proximity to Swedish users and the local connection's region hint. The production database location and timings remain unverified. No database or schema changes are required.
+
+### Changes and checks
+
+- Independent expenses can save concurrently through a same-origin JSON endpoint. It reads the actor from the session, bounds the request body and uses the existing conditional update. A miss writes nothing and invokes the full server action. Linked savings, Swish and loans retain their checks and synchronization. Reusing an already-loaded savings entry avoids extra queries.
+- Rapid changes on one row still follow receipt order. The client checks the response before trusting the new state. An ordinary request times out after 15 seconds. A stalled server action gets an explicit status check in a new tab after 16 seconds. The row stays protected until a late response arrives. Quick saves have no "Sparar…" label. A closed app can still lose an unsent queued change.
+- Receipts remain inside the signed-in layout for history navigation. Only a stale row or the next month's carry-over comparison needs a new read. The hidden summary calculation is deferred. The launcher and favicon use the existing brand asset.
+- Chrome in standalone mode with a 375 × 812 emulated touch display recorded nine freeze/resume pairs. During the ninth, the app was frozen while the saving label was visible. The label cleared after resume and the confirmed mark survived reload. This does not cover physical iOS or Android devices.
+- Independent reviews, production build, lint, type check, 285 tests in 25 files, local PostgreSQL integration, backup round-trip, and desktop/mobile browser journeys passed. Cases include a held row with another save and undo, a bad response, a 16-second delayed full action with no duplicate submission, concurrent household edits, navigation during a save and the following month's balance after Back.
 
 ## Payment latency follow-up
 

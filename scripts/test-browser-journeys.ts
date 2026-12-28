@@ -18,6 +18,7 @@ import { getBudgetMonthKeyForPayCycle } from "../src/lib/pay-cycle";
 const host = "127.0.0.1";
 const monthKey = getBudgetMonthKeyForPayCycle(new Date());
 const monthPath = "/app/months/" + monthKey;
+const paymentPath = "/api/expense-payments";
 const key = randomUUID();
 const password = "Test-" + key;
 
@@ -86,8 +87,8 @@ async function checkViewport(page: Page) {
   assert.ok(overflow <= 1, "Horizontal overflow on " + new URL(page.url()).pathname);
 }
 
-async function exerciseImmediatePayment(page: Page) {
-  const endpoint = (url: URL) => url.origin === new URL(page.url()).origin && url.pathname === monthPath;
+async function exerciseImmediatePayment(page: Page, mobile: boolean) {
+  const endpoint = (url: URL) => url.origin === new URL(page.url()).origin && url.pathname === paymentPath;
   const row = page.getByRole("article").filter({ hasText: "Vatten" });
   const edit = button(row, "Redigera utgift · Vatten");
   const mark = button(row, /Markera som betald · Vatten · Sam/);
@@ -109,14 +110,16 @@ async function exerciseImmediatePayment(page: Page) {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   await page.route(endpoint, async (route) => {
-    if (route.request().method() === "POST") await gate;
+    if (route.request().method() === "POST" && route.request().postDataJSON().expected.name === "Vatten") await gate;
     await route.continue();
   });
   const response = page.waitForResponse((result) =>
-    result.request().method() === "POST" && endpoint(new URL(result.url())),
+    result.request().method() === "POST" && endpoint(new URL(result.url())) &&
+      result.request().postDataJSON().expected.name === "Vatten",
   );
   try {
-    await mark.click();
+    if (mobile) await mark.tap();
+    else await mark.click();
     await undo.waitFor();
     assert.equal(await undo.getAttribute("aria-pressed"), "true");
     assert.equal(await row.getAttribute("aria-busy"), "true");
@@ -131,6 +134,16 @@ async function exerciseImmediatePayment(page: Page) {
     await tab(page, "Utgifter").click();
     await page.getByRole("status").filter({ hasText: "Sparar…" }).waitFor();
     await checkViewport(page);
+    // A held request must never serialize a separate ordinary row.
+    const other = page.getByRole("article").filter({ hasText: "Elräkning" });
+    for (const action of ["betald", "obetald"]) {
+      const control = button(other, new RegExp("Markera som " + action + " · Elräkning · Sam"));
+      if (mobile) await control.tap();
+      else await control.click();
+      await button(other, new RegExp("Markera som " + (action === "betald" ? "obetald" : "betald") + " · Elräkning · Sam")).waitFor();
+      await other.and(page.locator('[aria-busy="false"]')).waitFor();
+      assert.equal(await row.getAttribute("aria-busy"), "true");
+    }
     // Reopen the same month while the original request is still in flight.
     // The newly mounted row must subscribe to the pending save, too.
     await index.click();
@@ -164,8 +177,52 @@ async function exerciseImmediatePayment(page: Page) {
   await mark.waitFor();
 }
 
+async function exerciseLateServerAction(page: Page) {
+  const endpoint = (url: URL) => url.pathname === paymentPath;
+  const month = (url: URL) => url.pathname === monthPath;
+  const mark = button(page, /Markera som betald · Vatten · Sam/);
+  const undo = button(page, /Markera som obetald · Vatten · Sam/);
+  const notice = page.getByRole("alert").filter({ hasText: /Vatten.*Inget svar ännu/ });
+  const saving = page.getByRole("status").filter({ hasText: "Sparar…" });
+  let release!: () => void;
+  let actions = 0;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  // Simulate a guarded miss. Hold the full server action until the warning
+  // appears, then deliver the real receipt. A timeout must not replay it.
+  await page.route(endpoint, (route) => route.fulfill({ status: 204 }));
+  await page.route(month, async (route) => {
+    if (route.request().method() === "POST") {
+      actions++;
+      await gate;
+    }
+    await route.continue();
+  });
+  try {
+    await mark.tap();
+    await undo.waitFor();
+    await saving.waitFor();
+    await notice.waitFor({ timeout: 24_000 });
+    await saving.waitFor({ state: "hidden" });
+    assert.ok(await undo.isDisabled());
+    assert.ok(await button(page, /Markera som betald · Elräkning · Sam/).isEnabled());
+    const check = notice.getByRole("link", { name: "Kontrollera i ny flik" });
+    assert.equal(await check.getAttribute("href"), monthPath + "?tab=expenses");
+    await checkViewport(page);
+  } finally {
+    release();
+  }
+  await notice.waitFor({ state: "hidden" });
+  await undo.and(page.locator(":enabled")).waitFor();
+  assert.equal(actions, 1);
+  await page.unroute(endpoint);
+  await page.unroute(month);
+  await undo.tap();
+  await mark.waitFor();
+  await page.locator('article[aria-busy="true"]').waitFor({ state: "hidden" });
+}
+
 async function exerciseConnectionLoss(page: Page) {
-  const endpoint = (url: URL) => url.origin === new URL(page.url()).origin && url.pathname === monthPath;
+  const endpoint = (url: URL) => url.origin === new URL(page.url()).origin && url.pathname === paymentPath;
   const mark = button(page, /Markera som betald · Vatten · Sam/);
   const undo = button(page, /Markera som obetald · Vatten · Sam/);
   const settled = () => page.locator('article[aria-busy="true"]').waitFor({ state: "hidden" });
@@ -189,6 +246,18 @@ async function exerciseConnectionLoss(page: Page) {
   assert.equal(attempts, 3);
   await page.unroute(endpoint);
   await button(alert, "Stäng felmeddelande").click();
+
+  // An interrupted gateway can return JSON without a payment receipt.
+  // Never leave the save in flight or accept the optimistic mark as final.
+  await page.route(endpoint, (route) => route.fulfill({ json: null, status: 200 }));
+  await mark.click();
+  const unexpected = page.getByRole("alert").filter({ hasText: /Vatten.*kontrollera betalstatusen/ });
+  await unexpected.waitFor();
+  await settled();
+  await mark.waitFor();
+  await page.getByRole("status").filter({ hasText: "Sparar…" }).waitFor({ state: "hidden" });
+  await page.unroute(endpoint);
+  await button(unexpected, "Stäng felmeddelande").click();
 
   // Now let the server commit but interrupt its response. A replay must
   // converge on the first write without changing its payment timestamp.
@@ -222,7 +291,7 @@ async function exerciseConnectionLoss(page: Page) {
 }
 
 async function exerciseQueuedUndos(page: Page, partner: Page) {
-  const endpoint = (url: URL) => url.origin === new URL(page.url()).origin && url.pathname === monthPath;
+  const endpoint = (url: URL) => url.origin === new URL(page.url()).origin && url.pathname === paymentPath;
   const settled = (owner: Page) => owner.locator('article[aria-busy="true"]').waitFor({ state: "hidden" });
   const paySam = button(page, /Markera som betald · Vatten · Sam/);
   const undoSam = button(page, /Markera som obetald · Vatten · Sam/);
@@ -724,10 +793,11 @@ async function journey(browser: Browser, origin: string, mobile: boolean, emails
     await page.getByRole("searchbox").fill("elrakn");
     assert.equal(await page.getByRole("article").count(), 1);
     await page.getByRole("searchbox").fill("");
-    await exerciseImmediatePayment(page);
+    await exerciseImmediatePayment(page, mobile);
     await exerciseSharedEdits(page, partner);
     await exerciseQueuedUndos(page, partner);
     await exerciseConnectionLoss(page);
+    if (mobile) await exerciseLateServerAction(page);
     const monthResponse = await page.request.get(monthPath + "?tab=expenses");
     assert.equal(monthResponse.status(), 200);
     const html = await monthResponse.text();
@@ -776,9 +846,27 @@ async function journey(browser: Browser, origin: string, mobile: boolean, emails
     await tab(page, "Utgifter").click();
     await page.getByText("Obetald", { exact: true }).first().waitFor();
     assert.equal(await page.getByText("Obetald", { exact: true }).count(), 2);
+    // Keep the following month's comparison consistent even when a cached
+    // page is restored from history after a lightweight payment.
+    const difference = page.getByRole("tabpanel").locator("section").filter({ hasText: /Skillnad från/ });
+    await tab(page, "Översikt").click();
+    await difference.getByText("26 546,82 kr", { exact: true }).waitFor();
+    await tab(page, "Utgifter").click();
     await page.locator('a[href="' + monthPath + '?tab=expenses"]').click();
     await page.waitForURL((url) => url.pathname === monthPath && url.searchParams.get("tab") === "expenses");
     await page.getByText("Delvis", { exact: true }).waitFor();
+    await button(page, /Markera som obetald · Elräkning · Sam/).click();
+    await button(page, /Markera som betald · Elräkning · Sam/).waitFor();
+    await page.locator('article[aria-busy="true"]').waitFor({ state: "hidden" });
+    await page.goBack();
+    await page.waitForURL((url) => url.pathname === "/app/months/" + nextKey);
+    await tab(page, "Översikt").click();
+    await difference.getByText("26 647,32 kr", { exact: true }).waitFor();
+    await tab(page, "Utgifter").click();
+    await page.locator('a[href="' + monthPath + '?tab=expenses"]').click();
+    await button(page, /Markera som betald · Elräkning · Sam/).click();
+    await page.getByText("Betald", { exact: true }).waitFor();
+    await page.locator('article[aria-busy="true"]').waitFor({ state: "hidden" });
     await page.getByRole("link", { name: "Alla månader" }).click();
     const menu = button(page, "Hantera " + formatMonthLabel(monthKey));
     await menu.click();

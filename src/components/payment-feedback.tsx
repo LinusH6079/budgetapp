@@ -5,8 +5,9 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import type { PaymentOverride, PaymentQueue } from "@/lib/expense-payments";
+import { getNextMonthKey, isMonthKey } from "@/lib/date";
 
-type Update = PaymentOverride & { path: string; error?: string };
+type Update = PaymentOverride & { path: string; error?: string; stalled: boolean };
 
 const Feedback = createContext<{
   updates: Map<string, Update>;
@@ -45,32 +46,28 @@ export function PaymentSaveStatus() {
 export function PaymentFeedback({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const changedMonth = useRef<string | null>(null);
+  const staleComparisons = useRef(new Set<string>());
   const queues = useRef(new Map<string, PaymentQueue>());
   const [updates, setUpdates] = useState(() => new Map<string, Update>());
 
-  // A small receipt doesn't invalidate prefetched months or Back/Forward.
-  // Refresh once when leaving the month, not on every click or tab change.
+  // A standard payment affects this month's rows and the next month's
+  // carry-over comparison. Only that comparison needs a new server read.
   useEffect(() => {
-    if (changedMonth.current && changedMonth.current !== pathname) {
-      changedMonth.current = null;
-      router.refresh();
-    }
+    if (staleComparisons.current.delete(pathname)) router.refresh();
   }, [pathname, router]);
 
   const publish = useCallback((id: string, update: Update) => {
-    const active = window.location.pathname;
     if (!update.pending && !update.error && update.status.updatedAt) {
-      if (update.path === active) changedMonth.current = update.path;
-      else router.refresh();
+      const month = update.path.split("/").at(-1);
+      if (month && isMonthKey(month)) {
+        const next = `/app/months/${getNextMonthKey(month)}`;
+        if (window.location.pathname === next) router.refresh();
+        else staleComparisons.current.add(next);
+      }
     }
-    setUpdates((before) => {
-      // Only this month's receipts and any outstanding work need to survive.
-      const current = new Map(Array.from(before).filter(([, entry]) =>
-        entry.path === active || entry.pending || entry.error,
-      ));
-      return current.set(id, update);
-    });
+    // Keep the latest receipt for cached month visits, including history
+    // navigation across multiple months. This map is scoped to the user.
+    setUpdates((before) => new Map(before).set(id, update));
   }, [router]);
 
   function dismiss(id: string) {
@@ -82,7 +79,7 @@ export function PaymentFeedback({ children }: { children: ReactNode }) {
     });
   }
 
-  const saving = Array.from(updates.values()).some((entry) => entry.pending);
+  const saving = Array.from(updates.values()).some((entry) => entry.pending && !entry.stalled);
   return (
     <Feedback.Provider value={{ updates, queues, publish, dismiss, saving }}>
       {children}
@@ -99,9 +96,16 @@ export function PaymentErrors() {
       {errors.map(([id, entry]) => (
         <div key={id} role="alert" className="flex items-center justify-between gap-2 py-1 pl-3 pr-1">
           <span className="min-w-0 [overflow-wrap:anywhere]">{entry.error}</span>
-          <button type="button" onClick={() => dismiss(id)} aria-label="Stäng felmeddelande" className="icon-action-button">
-            <X className="h-4 w-4" />
-          </button>
+          {entry.stalled ? (
+            <a href={`${entry.path}?tab=expenses`} target="_blank" rel="noopener noreferrer"
+              className="inline-flex min-h-11 shrink-0 items-center px-2 underline" aria-label="Kontrollera i ny flik">
+              Kontrollera
+            </a>
+          ) : (
+            <button type="button" onClick={() => dismiss(id)} aria-label="Stäng felmeddelande" className="icon-action-button">
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       ))}
     </div>

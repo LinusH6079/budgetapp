@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useDeferredValue, useMemo } from "react";
 
 import { CategoryBreakdown } from "@/components/category-breakdown";
 import { useMonthExpenses } from "@/components/month-expenses";
@@ -44,7 +44,8 @@ export function MonthSummaryCards({ orderedMembers, snapshots, previousSummary, 
   previousSummary: Summary | null;
   monthKey: string;
 }) {
-  const { rows } = useMonthExpenses();
+  // Prioritize the tapped row over recomputing a previously visited, hidden tab.
+  const rows = useDeferredValue(useMonthExpenses().rows);
   const summary = useMemo(() => buildMonthSummary({
     monthKey, orderedMembers, snapshots, expenses: rows,
   }), [monthKey, orderedMembers, snapshots, rows]);

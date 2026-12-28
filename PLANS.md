@@ -37,6 +37,15 @@ The user reported a visible wait on an everyday paid/unpaid toggle after `726354
 2. Keep the row and balances responsive. Save an ordinary expense in one guarded statement. Preserve the full validation and synchronization path for conflicts, loans, annual savings and Swish.
 3. Hold and drop real requests in the local browser tests. Cover navigation during a save, partner changes, retries, locks, authorization, edit versions and accessible feedback. Compare the same profiles again and record the results in [PROGRESS.md](PROGRESS.md#payment-latency-follow-up).
 
+## Home-screen payment follow-up
+
+After `66ba085`, the reported symptom was a late check mark or a lingering “Sparar…” on a phone launched from its home screen.
+
+1. Reproduce ordinary expenses, annual savings and loans in a throttled mobile production build. Distinguish the tap, the visible check and confirmation. Include a second expense while a slow one is in flight.
+2. Remove cross-row waiting while keeping the order of changes to the same expense. Verify membership, locks, linked contributions, changed shares, errors and late responses. Revisit cached months, including the following month's balance comparison.
+3. Check background and resume in standalone mode. Record controlled latency comparisons in [the log](PROGRESS.md#home-screen-payment-follow-up).
+4. The owner subsequently authorized a GitHub push and a public region check. Use only anonymous login-page metadata and deployment status for that check. Keep all ledger activity on the local test database.
+
 ## Outcome
 
 The P0 through P2 work above is implemented for Budgetkompis. Review passes covered onboarding, budget periods, shared payments, data boundaries, financing, annual savings, Playground and client interactions. The [engineering log](PROGRESS.md) tracks the experiments, verification results and remaining limits. The [visual comparison](docs/verification/README.md) shows the original and updated product with the same synthetic household.

@@ -16,6 +16,7 @@ import { requireUser } from "@/lib/session";
 import { actionError } from "@/server/services/access";
 import {
   deleteExpenseForUser,
+  paymentReceipt,
   settleExpensesWithSwishForUser,
   setExpensePaidStateForUser,
   updateAnnualSavingExpenseAmountForUser,
@@ -167,18 +168,7 @@ export async function toggleExpensePaidOptimisticAction(input: ToggleExpensePaid
       if (expense.annualBudgetItemId) revalidatePath("/app/annual");
     }
 
-    return {
-      ok: true as const,
-      changed,
-      // Only a matching snapshot can safely use a new version for edits.
-      // Otherwise the rendered month supplies all fields and their version.
-      updatedAt: refresh ? null : expense.updatedAt.toISOString(),
-      isPaid: expense.isPaid,
-      swishId: expense.swishId,
-      paidAt: expense.paidAt ? expense.paidAt.toISOString() : null,
-      firstPersonPaidAt: expense.firstPersonPaidAt?.toISOString() ?? null,
-      secondPersonPaidAt: expense.secondPersonPaidAt?.toISOString() ?? null,
-    };
+    return paymentReceipt(expense, changed, refresh);
   } catch (error) {
     return {
       ok: false as const,

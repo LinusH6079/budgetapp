@@ -1,0 +1,279 @@
+{
+  "baseline": "66ba0853a3d2fcc6c96fba30a8c958ad6a536be5",
+  "date": "2026-12-28",
+  "scope": "Synthetic January 2027 household on a loopback production build. Added database response delays model latency only. These are not measurements of deployed data or a physical phone.",
+  "browser": "Chrome 159.0.8154.113",
+  "database": "PostgreSQL 17.12",
+  "profiles": {
+    "desktop": "1366x900",
+    "mobile": "375x812 touch, CPU 4x slowdown, 50 ms network latency, 8/1.5 Mbit/s down/up"
+  },
+  "matchedOrdinary": {
+    "method": "35 ms per database response. Same fixture and alternating payment/undo script as payments.json. 12 measures per profile after four warm-ups. Median of middle two. Times start at click. The baseline uses the after series recorded in payments.json.",
+    "before": {
+      "desktop": {
+        "medians": {
+          "pressedMs": 3.45,
+          "twoFramesMs": 8.55,
+          "savedMs": 62.9,
+          "sqlStatements": 1,
+          "sqlExecutionMs": 0.12,
+          "writes": 1,
+          "decodedBytes": 257
+        },
+        "rowSpinnerCount": 0,
+        "editHiddenCount": 0,
+        "savedMs": [
+          72.9,
+          55.8,
+          70.1,
+          57.8,
+          70.3,
+          51.5,
+          71.3,
+          58.7,
+          62.1,
+          63.7,
+          50,
+          73.6
+        ],
+        "twoFramesMs": [
+          8.8,
+          8.1,
+          7.6,
+          8.8,
+          8.1,
+          6.4,
+          8.8,
+          8.3,
+          10,
+          9.8,
+          10,
+          7.6
+        ]
+      },
+      "mobile": {
+        "medians": {
+          "pressedMs": 12.45,
+          "twoFramesMs": 27.55,
+          "savedMs": 107.7,
+          "sqlStatements": 1,
+          "sqlExecutionMs": 0.13,
+          "writes": 1,
+          "decodedBytes": 257
+        },
+        "rowSpinnerCount": 0,
+        "editHiddenCount": 0,
+        "savedMs": [
+          108.4,
+          104.6,
+          107.9,
+          107.2,
+          102.4,
+          108.7,
+          117.2,
+          107.5,
+          104.2,
+          108.9,
+          99.2,
+          118.1
+        ],
+        "twoFramesMs": [
+          29,
+          27.8,
+          29.1,
+          22.3,
+          24.8,
+          27.9,
+          27.3,
+          26,
+          21.4,
+          28.1,
+          35.4,
+          24.7
+        ]
+      }
+    },
+    "after": {
+      "desktop": {
+        "medians": {
+          "pressedMs": 4.05,
+          "twoFramesMs": 8.05,
+          "savedMs": 65.2,
+          "sqlStatements": 1,
+          "sqlExecutionMs": 0.16,
+          "writes": 1,
+          "decodedBytes": 182
+        },
+        "rowSpinnerCount": 0,
+        "editHiddenCount": 0,
+        "savedMs": [
+          64.2,
+          58.9,
+          66.2,
+          74.2,
+          68.7,
+          68.7,
+          57.1,
+          71.8,
+          56,
+          59.7,
+          62.5,
+          75
+        ],
+        "twoFramesMs": [
+          9.5,
+          9.1,
+          7.8,
+          7.9,
+          7.4,
+          8.5,
+          8.3,
+          7.5,
+          7.8,
+          8.1,
+          9.5,
+          8
+        ]
+      },
+      "mobile": {
+        "medians": {
+          "pressedMs": 13,
+          "twoFramesMs": 26.1,
+          "savedMs": 106.7,
+          "sqlStatements": 1,
+          "sqlExecutionMs": 0.16,
+          "writes": 1,
+          "decodedBytes": 182
+        },
+        "rowSpinnerCount": 0,
+        "editHiddenCount": 0,
+        "savedMs": [
+          106.5,
+          104.5,
+          106.9,
+          103.1,
+          118.5,
+          122.4,
+          106.4,
+          115.8,
+          102.7,
+          123.6,
+          136.3,
+          105.3
+        ],
+        "twoFramesMs": [
+          26.6,
+          32,
+          28.6,
+          24.3,
+          23.1,
+          27.2,
+          32,
+          21.4,
+          21.3,
+          28.7,
+          25.6,
+          22.5
+        ]
+      }
+    }
+  },
+  "mobileSequence": {
+    "method": "Open expenses, pay one share, visit months and undo after returning. Toggle first, second, second and first shares of an annual row, then a loan. Click an annual row and then a standard one without waiting. Measure from each click until its own aria-busy clears. One trace per column. Long-tail connection and prefetch timing varies. These diagnostic traces preceded the late-response watchdog.",
+    "baseline90ms": {
+      "singleSaveMs": [
+        171,
+        280
+      ],
+      "annualSavingsMs": [
+        4721,
+        2604,
+        2586,
+        2496
+      ],
+      "loanMs": [
+        1023,
+        2526,
+        2522,
+        1014
+      ],
+      "twoRapidChecks": {
+        "annualMs": 2719,
+        "ordinaryMs": 2910,
+        "ordinaryMarkMs": 12,
+        "ordinaryPendingOver600ms": true
+      },
+      "toMonthIndex": {
+        "getCount": 2,
+        "sqlIncludingPrefetch": 23,
+        "indexVisibleMs": 911
+      }
+    },
+    "candidate90ms": {
+      "singleSaveMs": [
+        300,
+        243
+      ],
+      "annualSavingsMs": [
+        4222,
+        4406,
+        2532,
+        2334
+      ],
+      "loanMs": [
+        894,
+        2981,
+        2974,
+        919
+      ],
+      "twoRapidChecks": {
+        "annualMs": 3597,
+        "ordinaryMs": 231,
+        "ordinaryMarkMs": 16,
+        "ordinaryPendingOver600ms": false
+      },
+      "toMonthIndex": {
+        "getCount": 1,
+        "sqlIncludingPrefetch": 18,
+        "indexVisibleMs": 1448
+      }
+    },
+    "candidate2ms": {
+      "singleSaveMs": [
+        118,
+        111
+      ],
+      "annualSavingsMs": [
+        743,
+        759,
+        765,
+        676
+      ],
+      "loanMs": [
+        189,
+        441,
+        444,
+        192
+      ],
+      "twoRapidChecks": {
+        "annualMs": 431,
+        "ordinaryMs": 105,
+        "ordinaryMarkMs": 15,
+        "ordinaryPendingOver600ms": false
+      },
+      "toMonthIndex": {
+        "getCount": 1,
+        "sqlIncludingPrefetch": 18,
+        "indexVisibleMs": 469
+      }
+    }
+  },
+  "standaloneChrome": {
+    "method": "375x812 touch, Chrome standalone window with mobile emulation. Eight freeze/resume cycles followed by alternating touch taps. On a ninth, hold a save with 1250 ms client latency and freeze for 1850 ms. Confirm the status clears and verify the saved mark after reload.",
+    "standalone": true,
+    "freezes": 9,
+    "resumes": 9,
+    "confirmedAfterReload": true
+  }
+}

@@ -11,6 +11,33 @@ export type PaymentStatus = {
   swishId: string | null;
 };
 
+function isTimestamp(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+
+function isOptionalTimestamp(value: unknown): value is string | null {
+  return value === null || isTimestamp(value);
+}
+
+// Only the guarded, unlinked save returns JSON here. Don't accept an error
+// page or partial receipt as confirmation of a change to the user's budget.
+export function readPaymentReceipt(status: number, body: unknown) {
+  const invalid = { ok: false as const, message: "Ladda om sidan och kontrollera betalstatusen." };
+  if (!body || typeof body !== "object") return invalid;
+  const result = body as Record<string, unknown>;
+  if (status >= 400 && status < 500 && result.ok === false &&
+    typeof result.message === "string" && result.message.trim()) {
+    return { ok: false as const, message: result.message };
+  }
+  const { ok, changed, updatedAt, isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt, swishId } = result;
+  if (status !== 200 || ok !== true || changed !== true || swishId !== null ||
+    typeof isPaid !== "boolean" || !isTimestamp(updatedAt) || !isOptionalTimestamp(paidAt) ||
+    !isOptionalTimestamp(firstPersonPaidAt) || !isOptionalTimestamp(secondPersonPaidAt)) {
+    return invalid;
+  }
+  return { ok, changed, updatedAt, isPaid, paidAt, firstPersonPaidAt, secondPersonPaidAt, swishId } as const;
+}
+
 type PaymentChange = {
   target: PaymentTarget;
   paid: boolean;

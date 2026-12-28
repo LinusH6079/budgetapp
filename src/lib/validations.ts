@@ -456,15 +456,18 @@ const reviewedExpenseSchema = z.object({
   payerType: z.nativeEnum(PayerType),
 });
 
+// React actions send Date objects. The same snapshot over JSON uses ISO strings.
+const paymentDate = z.union([z.date(), z.string().datetime().pipe(z.coerce.date())]);
+
 export const toggleExpensePaidSchema = z.object({
   snapshot: z.object({
     amount: z.number().int().nonnegative().max(2_147_483_647),
     firstPersonSharePercent: z.number().int().min(0).max(100).nullable(),
-    updatedAt: z.date(),
+    updatedAt: paymentDate,
     isPaid: z.boolean(),
-    paidAt: z.date().nullable(),
-    firstPersonPaidAt: z.date().nullable(),
-    secondPersonPaidAt: z.date().nullable(),
+    paidAt: paymentDate.nullable(),
+    firstPersonPaidAt: paymentDate.nullable(),
+    secondPersonPaidAt: paymentDate.nullable(),
   }).optional(),
   expectedPaidAt: z.string().datetime().nullable(),
   expenseId: z.string().cuid(),

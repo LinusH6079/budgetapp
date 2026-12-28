@@ -1,4 +1,5 @@
 import {
+  type AnnualSavingEntry,
   type Expense,
   ExpenseOrigin,
   Prisma,
@@ -34,10 +35,7 @@ async function requireExpenseAccess(
 ) {
   const month = await tx.budgetMonth.findFirst({
     where: { id: monthId, household: { members: { some: { userId: actorUserId } } } },
-    select: {
-      householdId: true, monthKey: true, isLocked: true,
-      household: { select: { _count: { select: { members: true } } } },
-    },
+    select: { householdId: true, monthKey: true, isLocked: true },
   });
   if (!month) throw new BudgetError("Månaden hittades inte.");
   assertMonthEditable(month.isLocked);
@@ -48,7 +46,7 @@ async function requireExpenseInMonth(tx: Prisma.TransactionClient, expenseId: st
   const expense = await tx.expense.findFirst({
     where: { id: expenseId, budgetMonthId: monthId },
     include: {
-      annualSavingEntries: { select: { annualBudgetItemId: true } },
+      annualSavingEntries: { select: { id: true, annualBudgetItemId: true, amount: true, entryType: true } },
       loanExtraPayment: { select: { id: true, loanId: true, monthKey: true } },
       loanInstallment: { select: { loanId: true } },
     },
@@ -100,6 +98,7 @@ async function syncExpenseAnnualContribution(input: {
   tx: Prisma.TransactionClient;
   actorUserId: string;
   householdId: string;
+  existingEntry?: Pick<AnnualSavingEntry, "id" | "annualBudgetItemId" | "amount" | "entryType"> | null;
   expense: {
     id: string;
     amount: number;
@@ -111,11 +110,9 @@ async function syncExpenseAnnualContribution(input: {
     secondPersonPaidAt: Date | null;
   };
 }) {
-  const existingEntry = await input.tx.annualSavingEntry.findFirst({
-    where: {
-      sourceExpenseId: input.expense.id,
-    },
-  });
+  const existingEntry = input.existingEntry === undefined
+    ? await input.tx.annualSavingEntry.findFirst({ where: { sourceExpenseId: input.expense.id } })
+    : input.existingEntry;
   const targetItem = input.expense.annualBudgetItemId
     ? await input.tx.annualBudgetItem.findFirst({
         where: {
@@ -170,11 +167,9 @@ async function syncExpenseAnnualContribution(input: {
     return;
   }
 
-  await input.tx.annualSavingEntry.deleteMany({
-    where: {
-      sourceExpenseId: input.expense.id,
-    },
-  });
+  if (existingEntry) {
+    await input.tx.annualSavingEntry.deleteMany({ where: { sourceExpenseId: input.expense.id } });
+  }
   await input.tx.annualSavingEntry.create({
     data: {
       annualBudgetItemId: targetItem.id,
@@ -356,7 +351,7 @@ export async function upsertExpenseForUser(input: {
 
     if (
       input.payerType !== PayerType.FIRST_PERSON &&
-      month.household._count.members < 2
+      await tx.householdMember.count({ where: { householdId: month.householdId } }) < 2
     ) {
       throw new BudgetError("Den andra personen har inte gått med i hushållet ännu.");
     }
@@ -633,7 +628,7 @@ function paymentChange(expense: PaymentFields, input: PaymentInput) {
 // A single UPDATE ... WHERE ... RETURNING is atomic. Every field used to
 // calculate this change is also a predicate, including both people's dates.
 // No client assertion grants access or decides whether a record is linked.
-async function updateUnlinkedPayment(input: PaymentInput) {
+export async function updateUnlinkedPayment(input: PaymentInput) {
   if (!input.snapshot) return null;
   const reviewed = {
     ...input.snapshot,
@@ -673,6 +668,21 @@ async function updateUnlinkedPayment(input: PaymentInput) {
   }
 }
 
+// A mismatched snapshot cannot borrow the new version for edits. Those
+// clients receive the full row from a fresh render instead.
+export function paymentReceipt(expense: Expense, changed: boolean, refresh: boolean) {
+  return {
+    ok: true as const,
+    changed,
+    updatedAt: refresh ? null : expense.updatedAt.toISOString(),
+    isPaid: expense.isPaid,
+    swishId: expense.swishId,
+    paidAt: expense.paidAt?.toISOString() ?? null,
+    firstPersonPaidAt: expense.firstPersonPaidAt?.toISOString() ?? null,
+    secondPersonPaidAt: expense.secondPersonPaidAt?.toISOString() ?? null,
+  };
+}
+
 export async function setExpensePaidStateForUser(input: PaymentInput) {
   const saved = await updateUnlinkedPayment(input);
   if (saved) return { expense: saved, changed: true, refresh: false };
@@ -696,6 +706,7 @@ export async function setExpensePaidStateForUser(input: PaymentInput) {
         actorUserId: input.actorUserId,
         householdId: month.householdId,
         expense: updatedExpense,
+        existingEntry: expense.annualSavingEntries.length > 1 ? undefined : expense.annualSavingEntries[0] ?? null,
       });
     }
 
